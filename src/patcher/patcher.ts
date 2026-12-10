@@ -395,8 +395,19 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   if (process.platform === "darwin") {
     await $`CSC_IDENTITY_AUTO_DISCOVERY=false bunx electron-builder --mac --publish never`.cwd(buildModdedDir);
     const distDir = path.join(buildModdedDir, "dist");
-    const macDir = path.join(distDir, "mac");
-    if (fs.existsSync(macDir)) {
+    // electron-builder outputs dist/mac on x64 and dist/mac-<arch> on Apple Silicon.
+    const macDir = fs.existsSync(distDir)
+      ? fs
+          .readdirSync(distDir)
+          .filter((entry) => entry.startsWith("mac"))
+          .map((entry) => path.join(distDir, entry))
+          .find(
+            (dir) =>
+              fs.statSync(dir).isDirectory() &&
+              fs.readdirSync(dir).some((file) => file.endsWith(".app")),
+          )
+      : undefined;
+    if (macDir) {
       const appFile = fs.readdirSync(macDir).find((f) => f.endsWith(".app"));
       if (appFile) {
         const appPath = path.join(macDir, appFile);

@@ -69,7 +69,7 @@
 
 ### 🤖 Автосборка релизов (v2.9.1)
 
-Workflow `.github/workflows/release.yml` и `.github/workflows/auto-release.yml`: на каждое обновление Яндекс Музыки (или вручную через workflow_dispatch) на GitHub Actions параллельно запускаются раннеры `windows-latest` и `macos-latest`. Выполняется полный пайплайн сборки (`bun start`), а готовые установщики для Windows (`Setup.exe`, `Portable.exe`), macOS (`.dmg`, `.zip`) и SHA256-чексуммы автоматически прикладываются к релизу.
+Workflow `.github/workflows/release.yml` и `.github/workflows/auto-release.yml`: на каждое обновление Яндекс Музыки (или вручную через workflow_dispatch) на GitHub Actions параллельно запускаются раннеры `windows-latest`, `macos-latest` и `ubuntu-latest`. Выполняется полный пайплайн сборки (`bun start`), а готовые установщики для Windows (`Setup.exe`, `Portable.exe`), macOS (`.dmg`, `.zip`), Linux (`.AppImage`, `.deb`) и SHA256-чексуммы автоматически прикладываются к релизу.
 
 ### ⚙️ Добавлен workaround для сборки на Windows без админских прав
 

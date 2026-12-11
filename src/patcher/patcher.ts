@@ -186,12 +186,21 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
       artifactName: "Portable.${version}.${ext}",
       requestExecutionLevel: "user",
     },
-    linux: { icon: "assets/icon.png" },
+    linux: {
+      icon: "assets/icon.png",
+      target: ["AppImage", "deb"],
+      category: "AudioVideo",
+      executableName: "yandex-music-mod",
+      maintainer: "Golopmoui3 <Golopmoui3@users.noreply.github.com>",
+      vendor: "Golopmoui3",
+      artifactName: "YandexMusicMod-${version}-${arch}.${ext}",
+    },
     mac: {
       icon: "assets/icon.icns",
       target: ["dmg", "dir"],
       category: "public.app-category.music",
       identity: null,
+      artifactName: "YandexMusicMod-${version}-mac-${arch}.${ext}",
     },
     extraResources: [{ from: "assets/", to: "assets/", filter: ["**/*"] }],
     asarUnpack: ["**/node_modules/ffmpeg-static/**"],
@@ -200,6 +209,11 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   const rootPackageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
   Object.assign(packageJsonContents.dependencies, rootPackageJson.dependencies || {});
   Object.assign(packageJsonContents.devDependencies, rootPackageJson.devDependencies || {});
+  // Bun blocks lifecycle scripts unless the package is trusted. The mod needs
+  // ffmpeg-static's install script to download the platform-specific binary.
+  packageJsonContents.trustedDependencies = [
+    ...new Set([...(packageJsonContents.trustedDependencies || []), ...(rootPackageJson.trustedDependencies || [])]),
+  ];
   fs.writeFileSync(staticFiles.packageJson, JSON.stringify(packageJsonContents, null, 2));
   logProgress("✔️   Done");
 
@@ -421,6 +435,14 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
     );
     if (macArtifacts.length === 0) fail("No macOS artifacts were produced in dist");
     logProgress(`✔️   Produced macOS artifacts: ${macArtifacts.join(", ")}`);
+  } else if (process.platform === "linux") {
+    await $`bunx electron-builder --linux --publish never`.cwd(buildModdedDir);
+    const distDir = path.join(buildModdedDir, "dist");
+    const linuxArtifacts = fs.existsSync(distDir)
+      ? fs.readdirSync(distDir).filter((file) => file.endsWith(".AppImage") || file.endsWith(".deb"))
+      : [];
+    if (linuxArtifacts.length === 0) fail("No Linux artifacts were produced in dist");
+    logProgress(`✔️   Produced Linux artifacts: ${linuxArtifacts.join(", ")}`);
   } else {
     await $`bunx electron-builder --publish never`.cwd(buildModdedDir);
 

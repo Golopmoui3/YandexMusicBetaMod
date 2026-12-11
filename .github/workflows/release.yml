@@ -135,8 +135,56 @@ jobs:
           name: macos-artifacts
           path: artifacts/
 
+  build-linux:
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Linux packaging tools
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type-check sources
+        run: bun run typecheck
+
+      - name: Build AppImage and DEB
+        env:
+          VITE_MOD_VERSION: ${{ needs.resolve-version.outputs.mod_version }}
+        run: bun start
+
+      - name: Collect and validate release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/artifacts"
+          mkdir -p "$out"
+
+          find .versions/*/mod/dist -maxdepth 1 -type f \( -name "*.AppImage" -o -name "*.deb" \) -exec cp -v {} "$out/" \;
+
+          ls -lh "$out"
+          appimage_count=$(find "$out" -maxdepth 1 -name "*.AppImage" | wc -l)
+          deb_count=$(find "$out" -maxdepth 1 -name "*.deb" | wc -l)
+          if [ "$appimage_count" -lt 1 ] || [ "$deb_count" -lt 1 ]; then
+            echo "Expected at least one AppImage and one DEB, found AppImage: $appimage_count, DEB: $deb_count"
+            exit 1
+          fi
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: artifacts/
+
   publish-release:
-    needs: [resolve-version, build-windows, build-macos]
+    needs: [resolve-version, build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,6 +199,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: macos-artifacts
+          path: artifacts/
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-artifacts
           path: artifacts/
 
       - name: Create SHA-256 checksums
@@ -174,7 +228,8 @@ jobs:
             - Версия мода: **${{ needs.resolve-version.outputs.mod_version }}**
             - Версия приложения: **${{ needs.resolve-version.outputs.app_version }}**
             - **Windows**: `Setup.${{ needs.resolve-version.outputs.app_version }}.exe` (установщик), `Portable.${{ needs.resolve-version.outputs.app_version }}.exe` (портативная)
-            - **macOS**: `Яндекс Музыка-${{ needs.resolve-version.outputs.app_version }}.dmg` (установочный образ), `YandexMusicMod-${{ needs.resolve-version.outputs.app_version }}-mac.zip`
+            - **macOS**: `.dmg` (установочный образ), `YandexMusicMod-${{ needs.resolve-version.outputs.app_version }}-mac.zip`
+            - **Linux**: `.AppImage` (портативная) и `.deb` (Debian/Ubuntu)
             - `SHASUMS256.txt` — контрольные суммы SHA-256
           files: artifacts/*
           fail_on_unmatched_files: true

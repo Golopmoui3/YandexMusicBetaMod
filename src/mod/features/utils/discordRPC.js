@@ -1,7 +1,7 @@
 const { BrowserWindow } = require("electron");
 const { Client } = require("@xhayper/discord-rpc");
 
-const CLIENT_ID = "1283109459463377011";
+const CLIENT_ID = "1581405643078770880";
 const REPOSITORY_URL = "https://github.com/Golopmoui3/YandexMusicBetaMod";
 const POLL_INTERVAL_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;

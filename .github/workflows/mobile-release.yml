@@ -1,0 +1,181 @@
+name: Mobile Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "Прямая ссылка на базовый APK / APKS / XAPK / APKM Яндекс Музыки"
+        required: true
+        type: string
+      version_tag:
+        description: "Тег релиза (например: mobile-2026.09.4)"
+        required: true
+        type: string
+      min_sdk:
+        description: "minSdkVersion (26 для Android 8+, пусто = оставить исходный)"
+        required: false
+        default: "26"
+        type: string
+      skip_quality_patches:
+        description: "Пропустить патчи принудительного LOSSLESS (x7o/z7o)"
+        required: false
+        default: false
+        type: boolean
+      strict_targets:
+        description: "Прервать сборку, если целевой .smali не найден"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Отметить релиз как Pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Mobile branch
+        uses: actions/checkout@v4
+
+      - name: Validate signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_B64}" ]]; then
+            echo "::error::Secret ANDROID_KEYSTORE_B64 не задан."
+            exit 1
+          fi
+          if [[ -z "${ANDROID_KEYSTORE_PASSWORD}" ]]; then
+            echo "::error::Secret ANDROID_KEYSTORE_PASSWORD не задан."
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure Android SDK Build-Tools 35.0.0 (16 KB zipalign + apksigner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT_DIR="$SDK_ROOT/build-tools/35.0.0"
+          if [[ ! -x "$BT_DIR/zipalign" || ! -x "$BT_DIR/apksigner" ]]; then
+            SDKMANAGER="$(command -v sdkmanager || echo "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager")"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "build-tools;35.0.0" >/dev/null
+          fi
+          echo "$BT_DIR" >> "$GITHUB_PATH"
+          echo "Using build-tools from $BT_DIR"
+
+      - name: Download build tools (APKEditor, apktool, uber-apk-signer)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x build.sh scripts/download-tools.sh
+          ./scripts/download-tools.sh
+
+      - name: Decode signing keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          KS_PATH="$RUNNER_TEMP/ymmod.p12"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          echo "KS_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Download base Yandex Music package
+        shell: bash
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: |
+          set -euo pipefail
+          URL_PATH="${APK_URL%%\?*}"
+          EXT="$(printf '%s' "$URL_PATH" | sed -nE 's/.*\.(apks|xapk|apkm|apk)$/\L\1/p')"
+          if [[ -z "$EXT" ]]; then
+            EXT="apk"
+          fi
+          INPUT_FILE="$RUNNER_TEMP/input.$EXT"
+          curl -fSL --retry 3 --retry-delay 3 -o "$INPUT_FILE" "$APK_URL"
+          ls -lh "$INPUT_FILE"
+          echo "INPUT_FILE=$INPUT_FILE" >> "$GITHUB_ENV"
+
+      - name: Build, align and sign APK
+        shell: bash
+        env:
+          KS_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS || 'ymmod' }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MIN_SDK: ${{ inputs.min_sdk }}
+          SKIP_QUALITY_PATCHES: ${{ inputs.skip_quality_patches && '1' || '0' }}
+          STRICT_TARGETS: ${{ inputs.strict_targets && '1' || '0' }}
+          JAVA_HEAP: "6g"
+          USE_APKSIGNER: "auto"
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SAFE_TAG="$(printf '%s' "$VERSION_TAG" | tr -c 'A-Za-z0-9._-' '-')"
+          OUT_APK="dist/YandexMusic-mod-${SAFE_TAG}.apk"
+          KEYSTORE="$KS_PATH" ./build.sh "$INPUT_FILE" "$OUT_APK"
+          (
+            cd dist
+            sha256sum "$(basename "$OUT_APK")" > SHASUMS256.txt
+            cat SHASUMS256.txt
+          )
+          echo "OUT_APK=$OUT_APK" >> "$GITHUB_ENV"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yandex-music-android-${{ inputs.version_tag }}
+          path: dist/
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version_tag }}
+          target_commitish: ${{ github.sha }}
+          name: "Yandex Music Android ${{ inputs.version_tag }}"
+          prerelease: ${{ inputs.prerelease }}
+          make_latest: false
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: dist/*
+          body: |
+            Релизная сборка мобильного мода Яндекс Музыки (Android).
+
+            - Тег: **${{ inputs.version_tag }}**
+            - `minSdkVersion`: `${{ inputs.min_sdk || 'original' }}`
+            - Патчи качества (`LOSSLESS`): `${{ inputs.skip_quality_patches && 'отключены' || 'включены' }}`
+            - Контрольная сумма: `SHASUMS256.txt`
+            - Перед первой установкой удалите оригинальное приложение Яндекс Музыки (другая подпись).
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/ymmod.p12" "$RUNNER_TEMP"/input.*

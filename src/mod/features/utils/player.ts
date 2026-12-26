@@ -115,7 +115,12 @@ export function getProgress(): Result<{ duration: number; progress: number; posi
   const player = findPlayer();
   if (!player) return err("[v2.3] Player element not found in DOM");
 
-  const fiber = searchProperty(player, "timecodeClassName") || searchProperty(player, "currentTimecodeClassName");
+  let fiber: any;
+  try {
+    fiber = searchProperty(player, "timecodeClassName") || searchProperty(player, "currentTimecodeClassName");
+  } catch (error) {
+    return err(`searchProperty failed: ${error}`);
+  }
   if (!fiber) return err("Fiber not found");
 
   const validatedFiber = z

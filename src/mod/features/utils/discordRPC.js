@@ -11,7 +11,16 @@ let reconnectTimer = null;
 let reconnectDelay = 3_000;
 let pollTimer = null;
 let lastActivityKey = null;
+let lastStartTimestamp = null;
 let connecting = false;
+
+function clampRpcText(value) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length === 1) return `${trimmed} `;
+  return trimmed.length > 128 ? `${trimmed.slice(0, 125)}...` : trimmed;
+}
 
 function destroyClient(target) {
   try {
@@ -69,7 +78,8 @@ async function initRpc() {
 
 function buildActivity(playerState) {
   const data = playerState.data;
-  const trackMeta = data.trackMeta;
+  const trackMeta = data?.trackMeta;
+  if (!trackMeta) return null;
   const artists = Array.isArray(trackMeta.artists) ? trackMeta.artists : [];
   const firstArtist = artists[0];
   const showArtist = playerState.showArtist !== false;
@@ -79,17 +89,19 @@ function buildActivity(playerState) {
       : undefined;
   const position = Number(data.playback?.position) || 0;
   const duration = Number(data.playback?.duration) || 0;
+  const now = Date.now();
+  const startTimestamp = Math.round(now - position * 1_000);
 
   const activity = {
     type: 2,
-    details: trackMeta.version ? `${trackMeta.title} ${trackMeta.version}` : trackMeta.title,
+    details: clampRpcText(trackMeta.version ? `${trackMeta.title} ${trackMeta.version}` : trackMeta.title),
     largeImageKey: trackMeta.coverUri ? "https://" + trackMeta.coverUri.replaceAll("%%", "300x300") : undefined,
-    largeImageText: trackMeta.albums?.[0]?.title || undefined,
+    largeImageText: clampRpcText(trackMeta.albums?.[0]?.title),
     smallImageKey: artistAvatar,
-    smallImageText: showArtist ? firstArtist?.name || undefined : undefined,
-    state: showArtist ? artists.map((artist) => artist.name).join(", ") : undefined,
-    startTimestamp: Math.round(Date.now() - position * 1_000),
-    endTimestamp: Math.round(Date.now() + Math.max(0, duration - position) * 1_000),
+    smallImageText: showArtist ? clampRpcText(firstArtist?.name) : undefined,
+    state: showArtist ? clampRpcText(artists.map((artist) => artist.name).join(", ")) : undefined,
+    startTimestamp,
+    endTimestamp: Math.round(now + Math.max(0, duration - position) * 1_000),
     buttons: [
       {
         label: "🎵 Открыть",
@@ -114,13 +126,18 @@ async function updateActivity() {
     const playerState = await getAppPlayerState();
     if (!playerState) return;
 
-    if (!playerState.enabled || !playerState.data?.isPlaying) {
+    if (!playerState.enabled || !playerState.data?.isPlaying || !playerState.data?.trackMeta) {
       if (lastActivityKey !== null) {
         await activeClient.user.clearActivity();
         lastActivityKey = null;
+        lastStartTimestamp = null;
       }
       return;
     }
+
+    const position = Number(playerState.data.playback?.position) || 0;
+    const expectedStart = Math.round(Date.now() - position * 1_000);
+    const seeked = lastStartTimestamp === null || Math.abs(expectedStart - lastStartTimestamp) > 3_000;
 
     const activityKey = JSON.stringify({
       id: playerState.data.trackMeta?.id,
@@ -129,10 +146,13 @@ async function updateActivity() {
       showArtist: playerState.showArtist,
       showModButton: playerState.showModButton,
     });
-    if (activityKey === lastActivityKey) return;
+    if (activityKey === lastActivityKey && !seeked) return;
 
-    await activeClient.user.setActivity(buildActivity(playerState));
+    const activity = buildActivity(playerState);
+    if (!activity) return;
+    await activeClient.user.setActivity(activity);
     lastActivityKey = activityKey;
+    lastStartTimestamp = activity.startTimestamp;
   } catch (error) {
     console.warn("[DISCORD RPC] Activity update failed:", error);
   } finally {

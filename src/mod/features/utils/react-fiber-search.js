@@ -58,7 +58,7 @@ export function searchProperty(element, property) {
 
     // рекурсивный поиск до тех пор, пока функция поиска не найдет свойство
     const result = traverseFiber(rootFiber, (fiber, depth) => {
-      if (fiber.memoizedProps && fiber.memoizedProps.hasOwnProperty(property)) {
+      if (fiber.memoizedProps && Object.prototype.hasOwnProperty.call(fiber.memoizedProps, property)) {
         return fiber.memoizedProps;
       }
       return null;

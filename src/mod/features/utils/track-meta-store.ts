@@ -66,7 +66,15 @@ async function fetchTrackMeta(trackId: string): Promise<TrackMeta | null> {
     try {
       const endpoint = new URL("/tracks", "https:" + "//api.music.yandex.net");
       endpoint.searchParams.set("trackIds", trackId);
-      const response = await fetch(endpoint, { method: "GET", credentials: "include" });
+      const headers: Record<string, string> = {};
+      try {
+        const rawOauth = window.localStorage.getItem("oauth");
+        const parsed = rawOauth ? JSON.parse(rawOauth) : null;
+        if (parsed?.value) headers.Authorization = `OAuth ${parsed.value}`;
+      } catch {
+        // ignore malformed oauth storage
+      }
+      const response = await fetch(endpoint, { method: "GET", credentials: "include", headers });
       if (!response.ok) {
         console.warn(`[track-meta-store] /tracks returned ${response.status}`);
         return null;
@@ -154,11 +162,15 @@ async function syncCurrentFromAudio(): Promise<void> {
   const id = trackIdFromAudio(audio);
   if (!id || (id === currentTrackId && currentTrackMeta)) return;
 
+  const changed = id !== currentTrackId;
   currentTrackId = id;
   const cached = getCachedMeta(id);
   if (cached) {
     currentTrackMeta = cached;
     return;
+  }
+  if (changed) {
+    currentTrackMeta = null;
   }
 
   const meta = await fetchTrackMeta(id);

@@ -165,18 +165,25 @@ export async function getTracksInfo(trackIds: string[], skipAuth = false): Promi
     const normalizedIds = trackIds.map(String).map((id) => id.trim()).filter(Boolean);
     if (normalizedIds.length === 0) return ok([]);
 
-    const response = await yandexMusicClient.get("/tracks", {
-      headers: requestHeaders(skipAuth),
-      params: {
-        trackIds: normalizedIds.join(","),
-        removeDuplicates: false,
-        withProgress: true,
-      },
-    });
-    if (response.status !== 200) return err(`HTTP ${response.status}: ${response.statusText}`);
+    const CHUNK_SIZE = 150;
+    const allTracks: any[] = [];
+    for (let i = 0; i < normalizedIds.length; i += CHUNK_SIZE) {
+      const chunk = normalizedIds.slice(i, i + CHUNK_SIZE);
+      const response = await yandexMusicClient.get("/tracks", {
+        headers: requestHeaders(skipAuth),
+        params: {
+          trackIds: chunk.join(","),
+          removeDuplicates: false,
+          withProgress: true,
+        },
+      });
+      if (response.status !== 200) return err(`HTTP ${response.status}: ${response.statusText}`);
 
-    const tracks = Array.isArray(response.data) ? response.data : response.data?.result;
-    return Array.isArray(tracks) ? ok(tracks) : err("Invalid response format: expected track array");
+      const tracks = Array.isArray(response.data) ? response.data : response.data?.result;
+      if (!Array.isArray(tracks)) return err("Invalid response format: expected track array");
+      allTracks.push(...tracks);
+    }
+    return ok(allTracks);
   } catch (error) {
     return err(`Failed to get tracks info: ${errorMessage(error)}`);
   }

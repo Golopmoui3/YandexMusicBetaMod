@@ -2,6 +2,11 @@ import availableFonts from "@ui/assets/fonts/fonts.json";
 
 const stylesheetName = "yandex-music-mod-font-changer-style";
 const customFontFacesId = "yandex-music-mod-font-changer-custom-faces";
+let updateGeneration = 0;
+
+function escapeCssString(value: string): string {
+  return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, "");
+}
 
 export type CustomFont = {
   // Уникальный id (используется как family и значение в Select)
@@ -36,8 +41,8 @@ async function injectCustomFontFaces(): Promise<void> {
   const css = customFonts
     .map(
       (f) => `@font-face {
-  font-family: "${f.family}";
-  src: url("${f.dataUri}") format("${f.format}");
+  font-family: "${escapeCssString(f.family)}";
+  src: url("${escapeCssString(f.dataUri)}") format("${escapeCssString(f.format)}");
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -52,11 +57,14 @@ async function injectCustomFontFaces(): Promise<void> {
 }
 
 async function updateFont() {
+  const gen = ++updateGeneration;
   await injectCustomFontFaces();
+  if (gen !== updateGeneration) return;
 
   const savedFontValue = await window.yandexMusicMod.getStorageValue("font-changer/savedFont");
   const fontChangerEnabled = await window.yandexMusicMod.getStorageValue("font-changer/enabled");
   const customFonts = await getCustomFonts();
+  if (gen !== updateGeneration) return;
 
   // Сначала ищем среди встроенных, потом среди пользовательских
   const builtIn = availableFonts.find((font) => font.name === savedFontValue);
@@ -83,7 +91,7 @@ async function updateFont() {
   const styleSheet = document.createElement("style");
   styleSheet.id = stylesheetName;
   styleSheet.innerHTML = `* {
-  font-family: "${savedFont.family}" !important;
+  font-family: "${escapeCssString(savedFont.family)}" !important;
 }
 ${extraStylesheet}
 `;

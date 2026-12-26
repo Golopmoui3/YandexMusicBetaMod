@@ -108,9 +108,13 @@ export function FontChanger() {
 
     const id = `ymm-custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const updated = [...customFonts, { id, name, family: id, dataUri, format }];
-    setCustomFonts(updated);
-    await window.yandexMusicMod.setStorageValue("font-changer/customFonts", updated);
-    toast.success("Шрифт добавлен", { description: name });
+    try {
+      await window.yandexMusicMod.setStorageValue("font-changer/customFonts", updated);
+      setCustomFonts(updated);
+      toast.success("Шрифт добавлен", { description: name });
+    } catch (error) {
+      toast.error("Не удалось сохранить шрифт", { description: String(error) });
+    }
   };
 
   const handleRemove = async (id: string) => {

@@ -12,7 +12,7 @@ try {
   if (typeof ffmpegBinary !== "string" || ffmpegBinary.length === 0) {
     throw new Error("ffmpeg-static did not provide a binary for this platform");
   }
-  pathToFfmpeg = ffmpegBinary.replaceAll("app.asar", "app.asar.unpacked");
+  pathToFfmpeg = ffmpegBinary.includes("app.asar.unpacked") ? ffmpegBinary : ffmpegBinary.replaceAll("app.asar", "app.asar.unpacked");
 } catch (error) {
   console.error("[yandexMusicMod] ffmpeg-static init failed, track downloads will be disabled:", error);
 }
@@ -44,7 +44,9 @@ function readSettings() {
 }
 
 function writeSettings(settings) {
-  fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2), "utf8");
+  const tmpPath = `${settingsFilePath}.${randomUUID()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(settings, null, 2), "utf8");
+  fs.renameSync(tmpPath, settingsFilePath);
 }
 
 function validateSettingKey(key) {
@@ -138,6 +140,7 @@ electron.ipcMain.handle("yandexMusicMod.openFolder", async (_event, folderPath) 
 });
 
 electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadInfo, trackMeta, customDownloadPath = null) => {
+  let trackDecryptedPath = null;
   let trackTempFilePath = null;
   let trackCoverPath = null;
 
@@ -165,6 +168,7 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     const codec = downloadInfo.codec.toLowerCase();
     const fileExtension = codec.includes("flac") ? "flac" : codec.includes("mp3") ? "mp3" : "m4a";
     const trackFilePath = path.join(saveFolder, `${trackFileName}.${fileExtension}`);
+    trackDecryptedPath = path.join(saveFolder, `.${randomUUID()}.dec.${fileExtension}`);
     trackTempFilePath = path.join(saveFolder, `.${randomUUID()}.${fileExtension}`);
     trackCoverPath = path.join(saveFolder, `.${randomUUID()}.jpg`);
 
@@ -177,8 +181,8 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     if (response.status !== 200) throw new Error(`Download failed with HTTP ${response.status}`);
 
     const decryptedData = await decryptYandexAudio(response.data, downloadInfo.key);
-    await fs.promises.writeFile(trackFilePath, Buffer.from(decryptedData));
-    await runFfmpeg(["-hide_banner", "-loglevel", "error", "-i", trackFilePath, "-c", "copy", "-y", trackTempFilePath]);
+    await fs.promises.writeFile(trackDecryptedPath, Buffer.from(decryptedData));
+    await runFfmpeg(["-hide_banner", "-loglevel", "error", "-i", trackDecryptedPath, "-c", "copy", "-y", trackTempFilePath]);
 
     const ffmpegArgs = ["-hide_banner", "-loglevel", "error", "-i", trackTempFilePath];
     let hasCover = false;
@@ -203,7 +207,8 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     }
 
     if (!hasCover) ffmpegArgs.push("-map", "0:a:0");
-    ffmpegArgs.push("-c", "copy", "-id3v2_version", "3");
+    ffmpegArgs.push("-c", "copy");
+    if (fileExtension === "mp3") ffmpegArgs.push("-id3v2_version", "3");
 
     const addMetadata = (key, value) => {
       if (value !== undefined && value !== null && String(value).length > 0) {
@@ -228,7 +233,7 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     console.error("Download or decryption failed:", errorMessage(error));
     return { ok: false, error: errorMessage(error) };
   } finally {
-    for (const temporaryPath of [trackTempFilePath, trackCoverPath]) {
+    for (const temporaryPath of [trackDecryptedPath, trackTempFilePath, trackCoverPath]) {
       if (!temporaryPath || !fs.existsSync(temporaryPath)) continue;
       try {
         fs.unlinkSync(temporaryPath);

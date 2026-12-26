@@ -14,13 +14,22 @@ export function IPChecker() {
     queryFn: async () => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
-      const response = await fetch(`http://ip-api.com/json?fields=country,countryCode&lang=${language || "en"}`, {
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      const data = await response.json();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return data;
+      try {
+        const response = await fetch(`http://ip-api.com/json?fields=country,countryCode&lang=${language || "en"}`, {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`IP check failed with HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        if (!data || typeof data.countryCode !== "string" || data.countryCode.length === 0) {
+          throw new Error("IP check returned no countryCode");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return data;
+      } finally {
+        clearTimeout(timeoutId);
+      }
     },
     enabled: !!language,
     refetchInterval: 1000 * 30,
@@ -29,7 +38,7 @@ export function IPChecker() {
 
   return (
     <>
-      {countryQuery.isSuccess && !allowedCountries.includes(countryQuery.data.countryCode.toUpperCase()) && (
+      {countryQuery.isSuccess && typeof countryQuery.data?.countryCode === "string" && !allowedCountries.includes(countryQuery.data.countryCode.toUpperCase()) && (
         <div className="bg-destructive/30 border-destructive mx-4 mt-4 flex flex-col items-center justify-between gap-4 rounded-md border px-3 py-3">
           <div className="flex w-full flex-row items-start justify-center gap-2">
             <CircleAlert className="text-foreground h-8 w-8" />

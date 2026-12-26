@@ -2,18 +2,24 @@ import { onYandexApiResponse } from "~/mod/features/utils/utils";
 
 let experimentsOverride: any[] = [];
 
-(async () => {
+async function loadExperimentsOverride(): Promise<void> {
   const experimentsOverrideValue =
     (await window.yandexMusicMod.getStorageValue("settings/accountExperimentsOverride")) || [];
 
   console.log("[experimentsOverride] ", experimentsOverrideValue);
+  experimentsOverride = Array.isArray(experimentsOverrideValue) ? [...experimentsOverrideValue] : [];
+}
 
-  if (experimentsOverrideValue && experimentsOverrideValue.length > 0) {
-    experimentsOverride = [...experimentsOverrideValue];
+const overridesReady = loadExperimentsOverride();
+
+window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
+  if (key === "settings/accountExperimentsOverride") {
+    experimentsOverride = Array.isArray(value) ? [...value] : [];
   }
-})();
+});
 
 onYandexApiResponse("/account/experiments/details", async function (response: any) {
+  await overridesReady;
   console.log(`[experimentsOverride] Original experiments:`, response.data);
 
   if (!experimentsOverride || experimentsOverride.length === 0) {

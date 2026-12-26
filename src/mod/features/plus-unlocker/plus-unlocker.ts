@@ -56,7 +56,7 @@ onYandexApiResponse("api.music.yandex.net", async (response: any) => {
 
   const metaById = new Map<string, any>(trackMetaResponse.value.map((meta: any) => [String(meta.id), meta]));
   walk(source, (node) => {
-    if (node?.id == null || !("coverUri" in node) || !("ogImage" in node)) return;
+    if (node?.type !== "music" || node?.id == null || !("realId" in node) || !("coverUri" in node) || !("ogImage" in node)) return;
     const meta = metaById.get(String(node.id));
     if (!meta) return;
     node.coverUri = meta.coverUri;

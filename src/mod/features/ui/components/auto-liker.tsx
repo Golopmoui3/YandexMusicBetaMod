@@ -40,7 +40,7 @@ export function AutoLiker() {
     setProgress(0);
     setProgressStatusText("Получение информации о плейлисте");
 
-    const playlistId = playlistUrl.match(/playlists\/([a-z0-9-\.]+)/)?.[1] || "";
+    const playlistId = playlistUrl.match(/playlists\/([a-zA-Z0-9._-]+)/i)?.[1] || playlistUrl.match(/[?&]playlistUuid=([a-zA-Z0-9._-]+)/i)?.[1] || "";
 
     if (!playlistId) {
       toast.error("Произошла ошибка", {

@@ -27,9 +27,11 @@ function captureError(context: string, detail: unknown) {
   const last = lastSentAt.get(context) ?? 0;
   if (now - last < SENTRY_THROTTLE_MS) return;
   lastSentAt.set(context, now);
-  Sentry.captureException(detail instanceof Error ? detail : new Error(`${context}: ${String(detail)}`), {
-    extra: { context },
-  });
+  if (window.__yandexMusicModAnalyticsEnabled === true) {
+    Sentry.captureException(detail instanceof Error ? detail : new Error(`${context}: ${String(detail)}`), {
+      extra: { context },
+    });
+  }
   console.error(`[discordRPC] ${context}:`, detail);
 }
 

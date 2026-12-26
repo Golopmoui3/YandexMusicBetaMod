@@ -9,22 +9,22 @@ if (stableBuild.isErr()) {
 }
 
 const files = stableBuild.value;
+const initialInjectedModVersion = process.env.VITE_MOD_VERSION?.trim();
 let hasFailures = false;
 
 for (const file of files) {
   // Release workflows inject an automatically generated fork build revision.
   // Local and pull-request builds fall back to the Yandex Music app version.
-  const injectedModVersion = process.env.VITE_MOD_VERSION?.trim();
   if (
-    injectedModVersion &&
-    injectedModVersion !== file.version &&
-    !injectedModVersion.startsWith(`${file.version}.`)
+    initialInjectedModVersion &&
+    initialInjectedModVersion !== file.version &&
+    !initialInjectedModVersion.startsWith(`${file.version}.`)
   ) {
-    console.error(`Mod version ${injectedModVersion} does not match Yandex Music ${file.version}`);
+    console.error(`Mod version ${initialInjectedModVersion} does not match Yandex Music ${file.version}`);
     hasFailures = true;
     continue;
   }
-  process.env.VITE_MOD_VERSION = injectedModVersion || file.version;
+  process.env.VITE_MOD_VERSION = initialInjectedModVersion || file.version;
   console.log(`Building Yandex Music ${file.version} with mod version ${process.env.VITE_MOD_VERSION}`);
 
   try {

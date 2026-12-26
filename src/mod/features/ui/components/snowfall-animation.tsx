@@ -11,11 +11,10 @@ import Snowfall from "react-snowfall";
 
 const getIsNewYear = () => {
   const date = new Date();
-  const year = date.getFullYear();
-  const start = new Date(year, 11, 10); // 10 декабря
-  const end = new Date(year + 1, 0, 15); // 15 января следующего года
+  const month = date.getMonth(); // 0 = январь, 11 = декабрь
+  const day = date.getDate();
 
-  return date >= start && date <= end;
+  return (month === 11 && day >= 10) || (month === 0 && day <= 15);
 };
 
 export function NewYearSnowfallAnimation() {
@@ -23,14 +22,15 @@ export function NewYearSnowfallAnimation() {
   const [enabled, setEnabled] = useState(true);
 
   useEffect(() => {
+    let active = true;
     (async () => {
       const snowfallEnabled =
         (await window.yandexMusicMod.getStorageValue("snowfall/enabled")) === false ? false : true;
-      setEnabled(snowfallEnabled || false);
+      if (active) setEnabled(snowfallEnabled);
     })();
 
-    window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-      if (key.includes("snowfall/enabled")) setEnabled(value === false ? false : true);
+    const unsubscribe = window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
+      if (key === "snowfall/enabled") setEnabled(value !== false);
     });
 
     setIsNewYear(getIsNewYear());
@@ -41,7 +41,11 @@ export function NewYearSnowfallAnimation() {
       },
       1000 * 60 * 60,
     );
-    return () => clearInterval(timer);
+    return () => {
+      active = false;
+      unsubscribe();
+      clearInterval(timer);
+    };
   }, []);
 
   return (

@@ -4,12 +4,12 @@ export async function signRequestUrl(originalUrl: string): Promise<Result<string
 	const secretKey = "967Pn4)N3&R_GBg5$b('";
 
 	try {
-		// Текущая дата в формате yMMdd
+		// Текущая UTC-дата в формате yMMdd
 		const now = new Date();
-		const y = now.getFullYear().toString();
-		const M = (now.getMonth() + 1).toString().padStart(2, "0");
-		const d = now.getDate().toString().padStart(2, "0");
-		const yMMdd = y[3] + M + d; // Берем только последнюю цифру года
+		const y = now.getUTCFullYear().toString();
+		const M = (now.getUTCMonth() + 1).toString().padStart(2, "0");
+		const d = now.getUTCDate().toString().padStart(2, "0");
+		const yMMdd = y.slice(-1) + M + d; // Берем только последнюю цифру года
 
 		const urlWithDate = originalUrl + yMMdd;
 

@@ -163,8 +163,11 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     const title = typeof trackMeta.title === "string" && trackMeta.title.trim() ? trackMeta.title.trim() : "Unknown track";
     const version = typeof trackMeta.version === "string" ? trackMeta.version.trim() : "";
     const fallbackName = `track-${String(trackMeta.id || Date.now())}`;
+    const baseName = artists.length > 0
+      ? `${artists.join(", ")} - ${title}${version ? ` ${version}` : ""}`
+      : `${title}${version ? ` ${version}` : ""}`;
     const trackFileName =
-      sanitize(`${artists.join(", ")} - ${title}${version ? ` ${version}` : ""}`).trim().slice(0, 180) || fallbackName;
+      sanitize(baseName).trim().slice(0, 180).replace(/[.\s]+$/, "") || fallbackName;
     const codec = downloadInfo.codec.toLowerCase();
     const fileExtension = codec.includes("flac") ? "flac" : codec.includes("mp3") ? "mp3" : "m4a";
     const trackFilePath = path.join(saveFolder, `${trackFileName}.${fileExtension}`);
@@ -189,15 +192,18 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
 
     if (typeof trackMeta.coverUri === "string" && trackMeta.coverUri.length > 0) {
       try {
-        const coverAddress = "https:" + "//" + trackMeta.coverUri.replaceAll("%%", "orig");
+        const normalizedCoverUri = trackMeta.coverUri.replace(/^https?:\/\//i, "").replaceAll("%%", "orig");
+        const coverAddress = "https:" + "//" + normalizedCoverUri;
         const coverUrl = parseYandexHttpsUrl(coverAddress);
         const coverResponse = await axios.get(coverUrl, {
           responseType: "arraybuffer",
           timeout: 30_000,
           validateStatus: () => true,
         });
-        if (coverResponse.status === 200) {
-          await fs.promises.writeFile(trackCoverPath, coverResponse.data);
+        const contentType = String(coverResponse.headers?.["content-type"] || "").toLowerCase();
+        const coverBuffer = Buffer.from(coverResponse.data || []);
+        if (coverResponse.status === 200 && contentType.startsWith("image/") && coverBuffer.byteLength > 0) {
+          await fs.promises.writeFile(trackCoverPath, coverBuffer);
           ffmpegArgs.push("-i", trackCoverPath, "-map", "0:a:0", "-map", "1:v:0", "-disposition:v:0", "attached_pic");
           hasCover = true;
         }

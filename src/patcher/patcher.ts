@@ -50,7 +50,7 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
       const stringMatchCount = contents.split(pattern).length - 1;
       if (stringMatchCount === 0) fail(`Patch target not found: ${label}`);
       if (stringMatchCount > 1) fail(`Expected a single patch target for ${label}, found ${stringMatchCount}`);
-      return contents.replaceAll(pattern, replacement);
+      return contents.replaceAll(pattern, () => replacement);
     }
     const globalPattern = new RegExp(
       pattern.source,
@@ -59,7 +59,7 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
     const matchCount = (contents.match(globalPattern) || []).length;
     if (matchCount === 0) fail(`Patch target not found: ${label}`);
     if (matchCount > 1) fail(`Expected a single patch target for ${label}, found ${matchCount}`);
-    return contents.replace(globalPattern, replacement);
+    return contents.replace(globalPattern, () => replacement);
   };
 
   fs.rmSync(buildDir, { recursive: true, force: true });
@@ -432,9 +432,11 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
         await $`ditto -c -k --sequesterRsrc --keepParent ${appPath} ${zipPath}`;
       }
     }
-    const macArtifacts = fs.readdirSync(distDir).filter(
-      (file) => file.endsWith(".dmg") || file.endsWith(".zip") || file.endsWith(".app"),
-    );
+    const macArtifacts = fs.existsSync(distDir)
+      ? fs.readdirSync(distDir).filter(
+          (file) => file.endsWith(".dmg") || file.endsWith(".zip") || file.endsWith(".app"),
+        )
+      : [];
     if (macArtifacts.length === 0) fail("No macOS artifacts were produced in dist");
     logProgress(`✔️   Produced macOS artifacts: ${macArtifacts.join(", ")}`);
   } else if (process.platform === "linux") {

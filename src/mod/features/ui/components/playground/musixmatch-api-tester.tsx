@@ -42,9 +42,9 @@ function MusixmatchApiManager() {
     <ExpandableCard title="[DEV] Musixmatch API Tester" icon={<Mic className="h-4 w-4" />}>
       <div className="flex w-full max-w-sm flex-row items-center gap-3">
         <div className="grid gap-2">
-          <Label htmlFor="artist">Artist</Label>
+          <Label htmlFor="musixmatch-artist">Artist</Label>
           <Input
-            id="artist"
+            id="musixmatch-artist"
             value={artist}
             onChange={(e) => {
               setArtist(e.target.value);
@@ -53,9 +53,9 @@ function MusixmatchApiManager() {
           />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="track">Track title</Label>
+          <Label htmlFor="musixmatch-track">Track title</Label>
           <Input
-            id="track"
+            id="musixmatch-track"
             value={trackTitle}
             onChange={(e) => {
               setTrackTitle(e.target.value);
@@ -86,33 +86,20 @@ const useMusixmatchLyrics = (artist: string, trackTitle: string, lyricsType: Lyr
         return Promise.reject(new Error("No lyrics type selected"));
       }
 
-      // Get the axios configuration for the request
-      const configResult =
-        lyricsType === "lyrics"
-          ? await musixmatchApi.getLyricsRequest(trackTitle, artist)
-          : await musixmatchApi.getSubtitleRequest(trackTitle, artist);
-
-      if (configResult.isErr()) {
-        throw new Error(`Failed to get ${lyricsType} config: ${configResult.error}`);
+      const metaResult = await musixmatchApi.getAllMeta(trackTitle, artist);
+      if (metaResult.isErr()) {
+        throw new Error(`Failed to get ${lyricsType}: ${metaResult.error}`);
       }
 
-      // Use yandexMusicMod.axios to make the request
-      const response = await (window as any).yandexMusicMod.axios(configResult.value);
-
-      if (!response.success) {
-        throw new Error(`Failed to get ${lyricsType}: ${response.error}`);
-      }
-
-      // Check Musixmatch API response status
-      if (response.data.message.header.status_code !== 200) {
-        throw new Error(`Musixmatch API error: ${response.data.message.body}`);
-      }
-
-      // Extract the data based on the type
+      const macroCalls = metaResult.value?.macro_calls;
       const data =
         lyricsType === "lyrics"
-          ? (response.data.message.body.lyrics as Lyrics)
-          : (response.data.message.body.subtitle as Subtitle);
+          ? (macroCalls?.["track.lyrics.get"]?.message?.body?.lyrics as Lyrics | undefined)
+          : (macroCalls?.["track.subtitles.get"]?.message?.body?.subtitle_list?.[0]?.subtitle as Subtitle | undefined);
+
+      if (!data) {
+        throw new Error(`No ${lyricsType} found for this track`);
+      }
 
       return data;
     },

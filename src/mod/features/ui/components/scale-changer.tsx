@@ -14,12 +14,18 @@ export function ScaleChanger() {
   const [customScale, setCustomScale] = useState(1);
 
   useEffect(() => {
+    let active = true;
     (async () => {
-      const savedScale = await window.yandexMusicMod.getStorageValue("scale-changer/savedScale");
-      if (!savedScale) window.yandexMusicMod.setStorageValue("scale-changer/savedScale", 1);
+      const rawScale = await window.yandexMusicMod.getStorageValue("scale-changer/savedScale");
+      const parsed = typeof rawScale === "number" ? rawScale : Number(rawScale);
+      const normalized = Number.isFinite(parsed) && parsed >= 0.3 && parsed <= 2 ? parsed : 1;
+      if (rawScale == null) window.yandexMusicMod.setStorageValue("scale-changer/savedScale", 1);
 
-      setCustomScale(savedScale || 1);
+      if (active) setCustomScale(normalized);
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -46,8 +52,12 @@ export function ScaleChanger() {
           max={2}
           step={0.05}
           onValueChange={(value) => {
-            setCustomScale(value[0]!);
-            window.yandexMusicMod.setStorageValue("scale-changer/savedScale", value[0]!);
+            if (typeof value[0] === "number") setCustomScale(value[0]);
+          }}
+          onValueCommit={(value) => {
+            if (typeof value[0] === "number") {
+              window.yandexMusicMod.setStorageValue("scale-changer/savedScale", value[0]);
+            }
           }}
         />
       </div>

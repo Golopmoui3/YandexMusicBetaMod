@@ -33,9 +33,9 @@ function GeniusApiTester() {
     <ExpandableCard title="[DEV] Genius API Tester" icon={<Music className="h-4 w-4" />}>
       <div className="flex w-full max-w-sm flex-row items-center gap-3">
         <div className="grid gap-2">
-          <Label htmlFor="artist">Artist</Label>
+          <Label htmlFor="genius-artist">Artist</Label>
           <Input
-            id="artist"
+            id="genius-artist"
             value={artist}
             onChange={(e) => {
               setArtist(e.target.value);
@@ -44,9 +44,9 @@ function GeniusApiTester() {
           />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="track">Track title</Label>
+          <Label htmlFor="genius-track">Track title</Label>
           <Input
-            id="track"
+            id="genius-track"
             value={trackTitle}
             onChange={(e) => {
               setTrackTitle(e.target.value);
@@ -114,9 +114,14 @@ const useGeniusLyrics = (artist: string, trackTitle: string, enabled: boolean) =
         });
       }
 
-      const lyricsText = parseLyrics(songResult.value.song.lyrics.dom);
+      const lyricsDom = songResult.value.song?.lyrics?.dom;
+      if (!lyricsDom || !Array.isArray(lyricsDom.children)) {
+        throw new Error("Lyrics are unavailable for this track.");
+      }
 
-      return `${lyricsText}\n\n${songResult.value.song.share_url}\n\n`;
+      const lyricsText = parseLyrics(lyricsDom);
+
+      return `${lyricsText}\n\n${songResult.value.song.share_url ?? ""}\n\n`;
     },
     enabled: enabled && !!artist && !!trackTitle,
     retry: false,

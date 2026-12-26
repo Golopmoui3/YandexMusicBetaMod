@@ -1,5 +1,5 @@
 const stylesheetName = "yandex-music-mod-scale-changer-style";
-const MIN_SCALE = 0.5;
+const MIN_SCALE = 0.3;
 const MAX_SCALE = 2.5;
 let updateGeneration = 0;
 

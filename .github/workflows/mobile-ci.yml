@@ -1,0 +1,74 @@
+name: Mobile CI
+
+on:
+  push:
+    branches: [Mobile]
+  pull_request:
+    branches: [Mobile]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify LF line endings
+        run: |
+          python3 - << 'PY'
+          import pathlib, sys
+          lf_exts = {".sh", ".py", ".smali", ".yml", ".yaml", ".md", ".xml"}
+          bad = []
+          for p in pathlib.Path(".").rglob("*"):
+              if ".git" in p.parts or not p.is_file():
+                  continue
+              if p.suffix in lf_exts or p.name in {".gitattributes", ".gitignore"}:
+                  if b"\r\n" in p.read_bytes():
+                      bad.append(str(p))
+          if bad:
+              print("CRLF detected in:\n" + "\n".join(bad))
+              sys.exit(1)
+          print("OK: all Unix/patch files use LF.")
+          PY
+
+      - name: Check bash syntax
+        run: |
+          bash -n build.sh
+          bash -n scripts/download-tools.sh
+
+      - name: Run shellcheck
+        run: shellcheck -x build.sh scripts/download-tools.sh
+
+      - name: Validate patches directory
+        run: python3 scripts/prepare-apk.py --verify-patches-only --patches-dir patches
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Check for forbidden binary/signing artifacts
+        run: |
+          python3 - << 'PY'
+          import pathlib, sys
+          forbidden = {".apk", ".apks", ".apkm", ".xapk", ".aab", ".jks", ".keystore", ".p12", ".jar"}
+          found = [
+              str(p) for p in pathlib.Path(".").rglob("*")
+              if ".git" not in p.parts and p.is_file() and p.suffix.lower() in forbidden
+          ]
+          if found:
+              print("Forbidden artifacts committed:\n" + "\n".join(found))
+              sys.exit(1)
+          print("OK: no forbidden binary or keystore files committed.")
+          PY

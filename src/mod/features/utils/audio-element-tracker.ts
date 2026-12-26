@@ -59,7 +59,7 @@ export function initAudioElementTracker(): void {
 
   window.__yamodGetActiveAudio = (): HTMLAudioElement | null => {
     const loaded = [...audioElements].filter(
-      (audio) => !!audio.src && Number.isFinite(audio.duration) && audio.duration > 0,
+      (audio) => !!(audio.currentSrc || audio.src) && Number.isFinite(audio.duration) && audio.duration > 0,
     );
     const playing = loaded.filter((audio) => !audio.paused);
     const candidates = playing.length > 0 ? playing : loaded;

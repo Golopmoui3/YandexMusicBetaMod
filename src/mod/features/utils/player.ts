@@ -137,7 +137,20 @@ export function getProgress(): Result<{ duration: number; progress: number; posi
 
 export function getTrackMeta(): Result<any, string> {
   const stored = getCurrentTrackMeta();
-  if (stored) return ok(stored);
+  if (stored) {
+    if (stored.title === "Промокод Upgrade") {
+      if (!hasAdsInPlayer) {
+        console.warn("[getTrackMeta] Обнаружена реклама в плеере");
+        if (window.__yandexMusicModAnalyticsEnabled === true) {
+          Sentry.captureMessage("upgrade_promocode", { extra: { track: stored } });
+        }
+      }
+      hasAdsInPlayer = true;
+      return err("upgrade_promocode");
+    }
+    hasAdsInPlayer = false;
+    return ok(stored);
+  }
 
   const anchor = findReactAnchor();
   if (!anchor) return err("[v2.5] No React-mounted anchor found in DOM");
@@ -189,8 +202,13 @@ export function getTrackMeta(): Result<any, string> {
 
   const validatedMeta = entitySchema.safeParse(meta);
   if (!validatedMeta.success) {
-    return err(`Validation error: ${validatedMeta.error.message} for ${JSON.stringify(meta, null, 2)}`);
+    return err(`Validation error: ${validatedMeta.error.message}`);
   }
 
-  return ok(JSON.parse(JSON.stringify({ ...meta })));
+  hasAdsInPlayer = false;
+  try {
+    return ok(JSON.parse(JSON.stringify({ ...meta })));
+  } catch {
+    return ok(validatedMeta.data);
+  }
 }

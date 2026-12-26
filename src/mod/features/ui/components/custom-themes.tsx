@@ -102,12 +102,13 @@ export function CustomThemes() {
                   <AlertDialogCancel>Отмена</AlertDialogCancel>
                   <AlertDialogAction
                     className="text-foreground"
-                    onClick={() => {
+                    onClick={async () => {
                       setCustomColorsEnabled(false);
-                      (window as any).yandexMusicMod.setStorageValue("custom-themes/enabled", false);
-                      setTimeout(() => {
+                      try {
+                        await (window as any).yandexMusicMod.setStorageValue("custom-themes/enabled", false);
+                      } finally {
                         location.reload();
-                      }, 500);
+                      }
                     }}
                   >
                     Ок

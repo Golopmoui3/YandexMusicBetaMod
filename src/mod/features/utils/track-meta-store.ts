@@ -130,7 +130,7 @@ async function fetchTrackMeta(trackId: string): Promise<TrackMeta | null> {
 
 function indexFileInfoEntry(entry: any): void {
   if (!entry || typeof entry !== "object") return;
-  const trackId = entry.trackId ?? entry.id;
+  const trackId = entry.trackId ?? entry.id ?? entry.downloadInfo?.trackId;
   if (trackId == null) return;
   const normalizedTrackId = String(trackId);
   void fetchTrackMeta(normalizedTrackId);
@@ -150,7 +150,8 @@ function indexFileInfoEntry(entry: any): void {
 }
 
 function trackIdFromAudio(audio: HTMLAudioElement | null): string | null {
-  const key = audio?.src ? normalizeAudioUrl(audio.src) : null;
+  const sourceUrl = audio?.currentSrc || audio?.src || "";
+  const key = sourceUrl ? normalizeAudioUrl(sourceUrl) : null;
   if (!key) return null;
   const id = urlToTrackId.get(key) ?? null;
   if (id) setBounded(urlToTrackId, key, id, MAX_URL_MAPPINGS);
@@ -198,7 +199,7 @@ export function initTrackMetaStore(): void {
     } catch (error) {
       console.warn("[track-meta-store] response handler error:", error);
     }
-    return context.data;
+    return undefined;
   });
 
   window.setInterval(() => void syncCurrentFromAudio(), 500);

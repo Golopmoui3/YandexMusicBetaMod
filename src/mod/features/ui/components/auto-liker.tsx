@@ -26,6 +26,7 @@ export function AutoLiker() {
   const [progress, setProgress] = useState(0);
   const [progressStatusText, setProgressStatusText] = useState("");
   const [playlistUrl, setPlaylistUrl] = useState("");
+  const operationIdRef = useRef(0);
   const stopSignal = useRef(false);
 
   const handleButtonClick = async () => {
@@ -34,70 +35,100 @@ export function AutoLiker() {
       return;
     }
 
+    const operationId = ++operationIdRef.current;
+    const isStopped = () => stopSignal.current || operationIdRef.current !== operationId;
     stopSignal.current = false;
 
     setIsInProgress(true);
     setProgress(0);
     setProgressStatusText("Получение информации о плейлисте");
 
-    const playlistId = playlistUrl.match(/playlists\/([a-zA-Z0-9._-]+)/i)?.[1] || playlistUrl.match(/[?&]playlistUuid=([a-zA-Z0-9._-]+)/i)?.[1] || "";
+    try {
+      const playlistId =
+        playlistUrl.match(/playlists\/([a-zA-Z0-9._-]+)/i)?.[1] ||
+        playlistUrl.match(/[?&]playlistUuid=([a-zA-Z0-9._-]+)/i)?.[1] ||
+        "";
 
-    if (!playlistId) {
-      toast.error("Произошла ошибка", {
-        description: "Не удалось получить информацию о плейлисте",
-      });
-      setIsInProgress(false);
-      return;
-    }
-
-    const trackIds = await getPlaylistTracks(playlistId);
-
-    if (trackIds.isErr()) {
-      toast.error("Произошла ошибка", {
-        description: trackIds.error,
-      });
-      setIsInProgress(false);
-      return;
-    }
-
-    const reversedTrackIds = trackIds.value.reverse();
-
-    const accountInfo = await getAccountInfo();
-
-    if (accountInfo.isErr()) {
-      toast.error("Произошла ошибка", {
-        description: accountInfo.error,
-      });
-      setIsInProgress(false);
-      return;
-    }
-
-    const userId = accountInfo.value.uid;
-
-    console.log("[AutoLiker] userId", userId);
-
-    for (var i = 0; i < reversedTrackIds.length; i++) {
-      if (stopSignal.current) {
-        setIsInProgress(false);
+      if (!playlistId) {
+        toast.error("Произошла ошибка", {
+          description: "Не удалось получить информацию о плейлисте",
+        });
         return;
       }
 
-      setProgressStatusText(`Добавление треков ${i + 1} / ${reversedTrackIds.length}`);
-      setProgress((i / reversedTrackIds.length) * 100);
+      const trackIds = await getPlaylistTracks(playlistId);
+      if (isStopped()) return;
 
-      const result = await likeTrack(userId, reversedTrackIds[i]!);
-
-      if (result.isErr()) {
+      if (trackIds.isErr()) {
         toast.error("Произошла ошибка", {
-          description: result.error,
+          description: trackIds.error,
         });
-        continue;
+        return;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
+      const reversedTrackIds = [...trackIds.value].reverse();
+      if (reversedTrackIds.length === 0) {
+        toast.warning("В плейлисте нет треков");
+        return;
+      }
 
-    setIsInProgress(false);
+      const accountInfo = await getAccountInfo();
+      if (isStopped()) return;
+
+      if (accountInfo.isErr()) {
+        toast.error("Произошла ошибка", {
+          description: accountInfo.error,
+        });
+        return;
+      }
+
+      const userId = accountInfo.value.uid;
+      let likedCount = 0;
+      let failedCount = 0;
+
+      for (let i = 0; i < reversedTrackIds.length; i++) {
+        if (isStopped()) return;
+
+        setProgressStatusText(`Добавление треков ${i + 1} / ${reversedTrackIds.length}`);
+        setProgress((i / reversedTrackIds.length) * 100);
+
+        const result = await likeTrack(userId, reversedTrackIds[i]!);
+        if (isStopped()) return;
+
+        if (result.isErr()) {
+          failedCount++;
+          toast.error("Произошла ошибка", {
+            description: result.error,
+          });
+          continue;
+        }
+
+        likedCount++;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+
+      if (!isStopped()) {
+        if (likedCount === 0) {
+          toast.error("Не удалось перенести ни одного трека");
+        } else if (failedCount > 0) {
+          toast.warning(`Перенесено ${likedCount} из ${reversedTrackIds.length} треков`);
+        } else {
+          toast.success(`Перенесено треков: ${likedCount}`);
+        }
+      }
+    } catch (error) {
+      if (!isStopped()) {
+        toast.error("Произошла ошибка", {
+          description: String(error),
+        });
+      }
+    } finally {
+      if (operationIdRef.current === operationId) {
+        setIsInProgress(false);
+        setProgress(0);
+        setProgressStatusText("");
+      }
+    }
   };
 
   const handleCopyPlaylistLink = async () => {
@@ -123,13 +154,17 @@ export function AutoLiker() {
       });
     }
 
-    await navigator.clipboard.writeText(
-      `https://music.yandex.ru/playlists/${likesAndHistory.value.favorites.playlistUuid}`,
-    );
-
-    toast.success("Ссылка скопирована", {
-      description: "Ссылка на плейлист скопирована в буфер обмена",
-    });
+    const link = `https://music.yandex.ru/playlists/${likesAndHistory.value.favorites.playlistUuid}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success("Ссылка скопирована", {
+        description: "Ссылка на плейлист скопирована в буфер обмена",
+      });
+    } catch (error) {
+      toast.error("Не удалось скопировать ссылку", {
+        description: String(error),
+      });
+    }
   };
 
   return (
@@ -152,7 +187,7 @@ export function AutoLiker() {
         <div className="flex gap-4 items-center justify-center">
           <Input
             type="text"
-            defaultValue={playlistUrl}
+            value={playlistUrl}
             onChange={(e) => setPlaylistUrl(e.target.value)}
             disabled={isInProgress}
             className="flex-1 text-sm cursor-default w-full"

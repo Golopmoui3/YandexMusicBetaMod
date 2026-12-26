@@ -89,9 +89,9 @@ window.__getPlayerState = () => {
 };
 
 window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-  if (key === "discordRPC/enabled" && value !== isRpcEnabled) isRpcEnabled = value;
-  if (key === "discordRPC/showModButton" && value !== showModButton) showModButton = value;
-  if (key === "discordRPC/showArtist" && value !== showArtist) showArtist = value;
+  if (key === "discordRPC/enabled") isRpcEnabled = value !== false;
+  if (key === "discordRPC/showModButton") showModButton = value !== false;
+  if (key === "discordRPC/showArtist") showArtist = value !== false;
 });
 
 (async () => {

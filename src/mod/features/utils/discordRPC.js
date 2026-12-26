@@ -83,10 +83,12 @@ function buildActivity(playerState) {
   const artists = Array.isArray(trackMeta.artists) ? trackMeta.artists : [];
   const firstArtist = artists[0];
   const showArtist = playerState.showArtist !== false;
-  const artistAvatar =
-    showArtist && firstArtist?.avatarUri
-      ? "https://" + firstArtist.avatarUri.replaceAll("%%", "100x100")
-      : undefined;
+  const toHttpsImageUrl = (rawUri, size) => {
+    if (typeof rawUri !== "string" || !rawUri.trim()) return undefined;
+    const normalized = rawUri.trim().replace(/^https?:\/\//i, "").replaceAll("%%", size);
+    return normalized ? `https://${normalized}` : undefined;
+  };
+  const artistAvatar = showArtist ? toHttpsImageUrl(firstArtist?.avatarUri, "100x100") : undefined;
   const position = Number(data.playback?.position) || 0;
   const duration = Number(data.playback?.duration) || 0;
   const now = Date.now();
@@ -95,7 +97,7 @@ function buildActivity(playerState) {
   const activity = {
     type: 2,
     details: clampRpcText(trackMeta.version ? `${trackMeta.title} ${trackMeta.version}` : trackMeta.title),
-    largeImageKey: trackMeta.coverUri ? "https://" + trackMeta.coverUri.replaceAll("%%", "300x300") : undefined,
+    largeImageKey: toHttpsImageUrl(trackMeta.coverUri, "300x300"),
     largeImageText: clampRpcText(trackMeta.albums?.[0]?.title),
     smallImageKey: artistAvatar,
     smallImageText: showArtist ? clampRpcText(firstArtist?.name) : undefined,
@@ -161,12 +163,18 @@ async function updateActivity() {
 }
 
 async function getAppPlayerState() {
-  const window = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
-  if (!window) return undefined;
-
-  return window.webContents.executeJavaScript(`
-    (() => typeof window.__getPlayerState === "function" ? window.__getPlayerState() : undefined)()
-  `);
+  const windows = BrowserWindow.getAllWindows().filter((candidate) => !candidate.isDestroyed());
+  for (const candidate of windows) {
+    try {
+      const state = await candidate.webContents.executeJavaScript(`
+        (() => typeof window.__getPlayerState === "function" ? window.__getPlayerState() : undefined)()
+      `);
+      if (state !== undefined) return state;
+    } catch {
+      // Ignore secondary/unready windows
+    }
+  }
+  return undefined;
 }
 
 void initRpc();

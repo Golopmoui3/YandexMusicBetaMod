@@ -5,6 +5,10 @@ on:
   push:
     branches: [master]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: write
@@ -38,7 +42,7 @@ jobs:
               sed -n '1,220p' typecheck.log
               echo '```'
             } > typecheck-comment.md
-            gh pr comment "${{ github.event.pull_request.number }}" --body-file typecheck-comment.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file typecheck-comment.md || true
           fi
 
           exit "$STATUS"
@@ -93,7 +97,7 @@ jobs:
               '```'
             )
             $body | Set-Content -Path build-comment.md -Encoding utf8
-            gh pr comment "${{ github.event.pull_request.number }}" --body-file build-comment.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file build-comment.md || true
           }
 
           exit $status

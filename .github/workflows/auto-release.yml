@@ -229,7 +229,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: app-${{ needs.check.outputs.mod_version }}
-          target_commitish: master
+          target_commitish: ${{ github.sha }}
           name: "Yandex Music Mod ${{ needs.check.outputs.mod_version }}"
           body: |
             Автоматическая сборка мода поверх последней стабильной версии Яндекс Музыки.
@@ -253,6 +253,7 @@ jobs:
           set -euo pipefail
           APP_VERSION="${{ needs.check.outputs.version }}"
           MOD_VERSION="${{ needs.check.outputs.mod_version }}"
+          mkdir -p .meta
           printf '%s\n' "$APP_VERSION" > LAST_BUILD_VERSION
           cat > .meta/meta.json <<EOF
           {
@@ -267,5 +268,5 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "chore: publish mod $MOD_VERSION for Yandex Music $APP_VERSION [skip ci]"
           fi
-          git pull --rebase origin master
+          git pull --rebase -X theirs origin master
           git push origin HEAD:master

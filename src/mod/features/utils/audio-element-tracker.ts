@@ -12,6 +12,7 @@ export function initAudioElementTracker(): void {
 
   const audioElements = new Set<HTMLAudioElement>();
   const lastActivity = new WeakMap<HTMLAudioElement, number>();
+  const controllers = new WeakMap<HTMLAudioElement, AbortController>();
   let activitySequence = 0;
   window.__yamodAudioElements = audioElements;
 
@@ -19,23 +20,38 @@ export function initAudioElementTracker(): void {
     lastActivity.set(audio, ++activitySequence);
   };
 
+  const evictAudio = (target: HTMLAudioElement) => {
+    controllers.get(target)?.abort();
+    controllers.delete(target);
+    audioElements.delete(target);
+  };
+
   const trackAudio = (audio: HTMLAudioElement) => {
     if (audioElements.has(audio)) return;
     audioElements.add(audio);
+    const controller = new AbortController();
+    controllers.set(audio, controller);
+    const { signal } = controller;
+
     const updateWhilePlaying = () => {
       if (!audio.paused) markActive(audio);
     };
-    audio.addEventListener("play", () => markActive(audio));
-    audio.addEventListener("playing", () => markActive(audio));
-    audio.addEventListener("seeked", () => markActive(audio));
-    audio.addEventListener("loadedmetadata", () => markActive(audio));
-    audio.addEventListener("timeupdate", updateWhilePlaying);
+    audio.addEventListener("play", () => markActive(audio), { signal });
+    audio.addEventListener("playing", () => markActive(audio), { signal });
+    audio.addEventListener("seeked", () => markActive(audio), { signal });
+    audio.addEventListener("loadedmetadata", () => markActive(audio), { signal });
+    audio.addEventListener("timeupdate", updateWhilePlaying, { signal });
 
     if (audioElements.size > MAX_TRACKED_AUDIO_ELEMENTS) {
-      const removable = [...audioElements]
-        .filter((candidate) => candidate !== audio && candidate.paused)
+      const others = [...audioElements].filter((candidate) => candidate !== audio);
+      const detached = others
+        .filter((candidate) => !candidate.isConnected && candidate.paused)
         .sort((left, right) => (lastActivity.get(left) ?? 0) - (lastActivity.get(right) ?? 0))[0];
-      if (removable) audioElements.delete(removable);
+      const paused = others
+        .filter((candidate) => candidate.paused)
+        .sort((left, right) => (lastActivity.get(left) ?? 0) - (lastActivity.get(right) ?? 0))[0];
+      const removable = detached ?? paused;
+      if (removable) evictAudio(removable);
     }
   };
 

@@ -38,7 +38,7 @@ export function ExperimentsToggle() {
       return data.value;
     },
     enabled: true,
-    retry: true,
+    retry: 2,
   });
 
   // Filter experiments based on search
@@ -154,7 +154,7 @@ export function ExperimentsToggle() {
       const override = accountExperimentsOverride.find((override) => override.id === selectedExperimentId);
       const valueToShow = override ? override.value : currentExperiment.value;
 
-      setEditedValue(JSON.stringify(valueToShow, null, 2));
+      setEditedValue(JSON.stringify(valueToShow, null, 2) ?? "");
       setHasUnsavedChanges(false);
     } else {
       setEditedValue("");
@@ -167,9 +167,9 @@ export function ExperimentsToggle() {
     if (currentExperiment) {
       const override = accountExperimentsOverride.find((override) => override.id === selectedExperimentId);
       const originalValue = override ? override.value : currentExperiment.value;
-      const currentEditedValue = editedValue.trim();
+      const currentEditedValue = (editedValue ?? "").trim();
 
-      if (currentEditedValue && currentEditedValue !== JSON.stringify(originalValue, null, 2)) {
+      if (currentEditedValue && currentEditedValue !== (JSON.stringify(originalValue, null, 2) ?? "")) {
         setHasUnsavedChanges(true);
       } else {
         setHasUnsavedChanges(false);
@@ -178,11 +178,18 @@ export function ExperimentsToggle() {
   }, [editedValue, currentExperiment, selectedExperimentId, accountExperimentsOverride]);
 
   useEffect(() => {
-    (async () => {
-      setAccountExperimentsOverride(
-        (await (window as any).yandexMusicMod.getStorageValue("settings/accountExperimentsOverride")) || [],
-      );
+    let active = true;
+    void (async () => {
+      try {
+        const saved = await (window as any).yandexMusicMod.getStorageValue("settings/accountExperimentsOverride");
+        if (active) setAccountExperimentsOverride(Array.isArray(saved) ? saved : []);
+      } catch {
+        if (active) setAccountExperimentsOverride([]);
+      }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

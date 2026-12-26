@@ -120,15 +120,19 @@ export function FontChanger() {
   const handleRemove = async (id: string) => {
     const removed = customFonts.find((font) => font.id === id);
     const updated = customFonts.filter((font) => font.id !== id);
-    setCustomFonts(updated);
-    await window.yandexMusicMod.setStorageValue("font-changer/customFonts", updated);
+    try {
+      await window.yandexMusicMod.setStorageValue("font-changer/customFonts", updated);
+      setCustomFonts(updated);
 
-    if (removed && selectedFont === removed.name) {
-      setSelectedFont(builtInFonts[0]);
-      await window.yandexMusicMod.setStorageValue("font-changer/savedFont", builtInFonts[0]);
+      if (removed && selectedFont === removed.name) {
+        await window.yandexMusicMod.setStorageValue("font-changer/savedFont", builtInFonts[0]);
+        setSelectedFont(builtInFonts[0]);
+      }
+
+      if (removed) toast.success("Шрифт удалён", { description: removed.name });
+    } catch (error) {
+      toast.error("Не удалось удалить шрифт", { description: String(error) });
     }
-
-    if (removed) toast.success("Шрифт удалён", { description: removed.name });
   };
 
   return (

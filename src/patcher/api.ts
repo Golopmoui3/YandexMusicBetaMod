@@ -71,6 +71,7 @@ export async function downloadBuild(build: AppBuild, filePath: string): Promise<
       responseType: "arraybuffer",
       timeout: 120_000,
       maxContentLength: 1024 * 1024 * 1024,
+      maxRedirects: 0,
     });
 
     const contents = Buffer.from(response.data);

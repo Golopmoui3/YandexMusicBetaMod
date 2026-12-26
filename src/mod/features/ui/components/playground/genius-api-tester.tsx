@@ -73,7 +73,7 @@ function parseLyrics(lyricsDom: LyricsDOM): string {
       text += node;
     } else if (node.tag === "br") {
       text += "\n";
-    } else if (node.children) {
+    } else if (Array.isArray(node.children)) {
       for (const child of node.children) {
         processNode(child as FluffyChild);
       }
@@ -100,9 +100,10 @@ const useGeniusLyrics = (artist: string, trackTitle: string, enabled: boolean) =
         });
       }
 
-      const songHit = searchResult.value.sections.find((s) => s.type === "song")?.hits[0];
+      const sections = Array.isArray(searchResult.value?.sections) ? searchResult.value.sections : [];
+      const songHit = sections.find((s) => s.type === "song")?.hits?.[0];
 
-      if (!songHit) {
+      if (!songHit?.result?.id) {
         throw new Error("Track not found.");
       }
 

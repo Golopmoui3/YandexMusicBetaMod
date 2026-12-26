@@ -244,6 +244,7 @@ jobs:
           set -euo pipefail
           APP_VERSION="${{ needs.resolve-version.outputs.app_version }}"
           MOD_VERSION="${{ needs.resolve-version.outputs.mod_version }}"
+          mkdir -p .meta
           printf '%s\n' "$APP_VERSION" > LAST_BUILD_VERSION
           cat > .meta/meta.json <<EOF
           {
@@ -258,5 +259,5 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "chore: publish mod $MOD_VERSION for Yandex Music $APP_VERSION [skip ci]"
           fi
-          git pull --rebase origin master
+          git pull --rebase -X theirs origin master
           git push origin HEAD:master

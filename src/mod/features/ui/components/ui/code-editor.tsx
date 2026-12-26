@@ -1,15 +1,16 @@
 import { Editor } from "@monaco-editor/react";
 import { useTheme } from "@ui/contexts/ThemeContext";
 
-export function CodeEditor(props: any) {
+export function CodeEditor({ className, options, height, ...rest }: any) {
   const { resolvedTheme } = useTheme();
 
   return (
     <Editor
-      height={props.height || "400px"}
-      theme={resolvedTheme === "dark" ? "vs-dark" : "vs"}
       defaultLanguage="json"
       defaultValue="{}"
+      theme={resolvedTheme === "dark" ? "vs-dark" : "vs"}
+      {...rest}
+      height={height || "400px"}
       options={{
         wordWrap: "on",
         stickyScroll: {
@@ -21,9 +22,9 @@ export function CodeEditor(props: any) {
         scrollbar: {
           useShadows: false,
         },
+        ...options,
       }}
-      className="border-border overflow-hidden rounded-sm"
-      {...props}
+      className={["border-border overflow-hidden rounded-sm", className].filter(Boolean).join(" ")}
     />
   );
 }

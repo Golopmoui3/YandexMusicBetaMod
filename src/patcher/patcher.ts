@@ -127,24 +127,16 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   for (const [label, filePath] of Object.entries(staticFiles)) requireFile(filePath, label);
 
   const stubPrivateRequires = (source: string, fileName: string): string => {
-    const requirePattern = /require\(["']@yandex-music-int\/([a-zA-Z0-9_-]+)["']\)/g;
+    const requirePattern = /require\(\s*["']@yandex-music-int\/([a-zA-Z0-9_./-]+)["']\s*\)/g;
     const privateModules = new Set<string>();
-    for (const match of source.matchAll(requirePattern)) {
-      if (match[1]) privateModules.add(match[1]);
-    }
-
-    for (const moduleName of privateModules) {
-      for (const quote of ["'", '"']) {
-        source = source.replaceAll(
-          `require(${quote}@yandex-music-int/${moduleName}${quote})`,
-          `/* yandexMusicMod: private module stub */ ((() => { const makeStub = () => { const fn = function stub() {}; return new Proxy(fn, { get: (target, prop) => { if (prop === "prototype") return target.prototype; if (prop === "then" || prop === "catch" || prop === "finally") return undefined; return makeStub(); }, apply: () => undefined, construct: () => ({}) }); }; return makeStub(); })()) /* @yandex-music-int/${moduleName} */`,
-        );
-      }
-    }
+    const stubbed = source.replace(requirePattern, (_fullMatch, moduleName: string) => {
+      privateModules.add(moduleName);
+      return `/* yandexMusicMod: private module stub */ ((() => { const makeStub = () => { const fn = function stub() {}; return new Proxy(fn, { get: (target, prop) => { if (prop === "prototype") return target.prototype; if (prop === "then" || prop === "catch" || prop === "finally") return undefined; return makeStub(); }, apply: () => undefined, construct: () => ({}) }); }; return makeStub(); })()) /* @yandex-music-int/${moduleName} */`;
+    });
     if (privateModules.size > 0) {
       logProgress(`🛠️  Stubbed private requires in ${fileName}: ${[...privateModules].join(", ")}`);
     }
-    return source;
+    return stubbed;
   };
 
   logProgress("🛠️  Patching package.json");
@@ -233,7 +225,7 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   indexJsContents = replaceRequired(
     indexJsContents,
     /constructor\(\)\s+{\s+this\.logger = new Logger\("UpdateLogger"\)/,
-    "constructor() { return\n",
+    "constructor() { return;\n",
     "updater constructor",
   );
   indexJsContents = replaceRequired(indexJsContents, /minWidth:\s*768/, "minWidth: 360", "minimum width");
@@ -295,7 +287,9 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   const browserWindowMarker = `const window = new electron.BrowserWindow({
  show: true`;
   const browserWindowStart = indexJsContents.indexOf(browserWindowMarker);
-  const returnWindowIndex = indexJsContents.indexOf("return window", browserWindowStart);
+  const returnWindowMatch =
+    browserWindowStart >= 0 ? /\breturn\s+window\b/.exec(indexJsContents.slice(browserWindowStart)) : null;
+  const returnWindowIndex = returnWindowMatch ? browserWindowStart + returnWindowMatch.index : -1;
   if (browserWindowStart < 0 || returnWindowIndex < 0) fail("Main BrowserWindow return point was not found");
 
   const beforeWindowReturn = `
@@ -307,8 +301,12 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
       window.webContents.session.webRequest.onBeforeSendHeaders(
         { urls: ["https://api.music.yandex.net/*"] },
         (details, callback) => {
-          delete details.requestHeaders["x-yandex-music-device"];
-          delete details.requestHeaders["x-request-id"];
+          for (const headerKey of Object.keys(details.requestHeaders)) {
+            const lowerKey = headerKey.toLowerCase();
+            if (lowerKey === "x-yandex-music-device" || lowerKey === "x-request-id") {
+              delete details.requestHeaders[headerKey];
+            }
+          }
           callback({ requestHeaders: details.requestHeaders });
         },
       );

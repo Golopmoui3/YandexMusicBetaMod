@@ -168,17 +168,32 @@ export async function getTracksInfo(trackIds: string[], skipAuth = false): Promi
 
     const CHUNK_SIZE = 150;
     const allTracks: any[] = [];
+    const MAX_RETRIES = 3;
     for (let i = 0; i < normalizedIds.length; i += CHUNK_SIZE) {
       const chunk = normalizedIds.slice(i, i + CHUNK_SIZE);
-      const response = await yandexMusicClient.get("/tracks", {
-        headers: requestHeaders(skipAuth),
-        params: {
-          trackIds: chunk.join(","),
-          removeDuplicates: false,
-          withProgress: true,
-        },
-      });
-      if (response.status !== 200) return err(`HTTP ${response.status}: ${response.statusText}`);
+      let response: Awaited<ReturnType<AxiosInstance["get"]>> | null = null;
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        response = await yandexMusicClient.get("/tracks", {
+          headers: requestHeaders(skipAuth),
+          params: {
+            trackIds: chunk.join(","),
+            removeDuplicates: false,
+            withProgress: true,
+          },
+        });
+        if ((response.status === 429 || response.status === 503) && attempt < MAX_RETRIES) {
+          const retryAfterSeconds = Number.parseFloat(String(response.headers?.["retry-after"] ?? ""));
+          const delayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+            ? Math.min(retryAfterSeconds * 1_000, 10_000)
+            : 300 * 2 ** attempt;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+        break;
+      }
+      if (!response || response.status !== 200) {
+        return err(`HTTP ${response?.status ?? "unknown"}: ${response?.statusText ?? "request failed"}`);
+      }
 
       const tracks = Array.isArray(response.data) ? response.data : response.data?.result;
       if (!Array.isArray(tracks)) return err("Invalid response format: expected track array");
@@ -193,12 +208,14 @@ export async function getTracksInfo(trackIds: string[], skipAuth = false): Promi
 export async function likeTrack(userId: number, trackId: string): Promise<Result<any, string>> {
   try {
     if (!Number.isSafeInteger(userId) || userId <= 0) return err("Invalid user ID");
+    const normalizedTrackId = String(trackId ?? "").trim();
+    if (!normalizedTrackId) return err("Track ID is empty");
     const response = await yandexMusicClient.post(
       `/users/${userId}/likes/tracks/add`,
       {},
       {
         headers: { ...requestHeaders(), "Content-Type": "application/json" },
-        params: { trackId: String(trackId) },
+        params: { trackId: normalizedTrackId },
       },
     );
     if (response.status !== 200 && response.status !== 201) {

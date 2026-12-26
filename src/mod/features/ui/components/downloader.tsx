@@ -80,8 +80,12 @@ export function Downloader() {
 
   const handleOpenFolder = async () => {
     if (!downloadFolderPath) return;
-    const result = await window.yandexMusicMod.openFolder(downloadFolderPath);
-    if (!result.success) toast.error("Не удалось открыть папку", { description: result.error });
+    try {
+      const result = await window.yandexMusicMod.openFolder(downloadFolderPath);
+      if (!result.success) toast.error("Не удалось открыть папку", { description: result.error });
+    } catch (error) {
+      toast.error("Не удалось открыть папку", { description: String(error) });
+    }
   };
 
   const [locationHref, setLocationHref] = useState(() => window.location.href);
@@ -305,7 +309,7 @@ export function Downloader() {
         <div className="flex gap-3">
           <Input type="text" value={downloadFolderPath || "Папка не выбрана"} readOnly className="flex-1 text-sm cursor-default w-full" />
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger asChild>
               <Button variant="outline" size="sm" className="p-2 h-9 w-9" onClick={handleSelectFolder} disabled={isDownloading}>
                 <Folder className="h-4 w-4" />
               </Button>
@@ -313,7 +317,7 @@ export function Downloader() {
             <TooltipContent><p>Выбрать папку</p></TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger asChild>
               <Button variant="outline" size="sm" className="p-2 h-9 w-9" onClick={handleOpenFolder} disabled={!downloadFolderPath || isDownloading}>
                 <FolderOpen className="h-4 w-4" />
               </Button>

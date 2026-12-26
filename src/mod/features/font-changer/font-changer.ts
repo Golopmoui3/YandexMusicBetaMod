@@ -5,7 +5,11 @@ const customFontFacesId = "yandex-music-mod-font-changer-custom-faces";
 let updateGeneration = 0;
 
 function escapeCssString(value: string): string {
-  return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, "");
+  return String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/<\//g, "<\\/")
+    .replace(/[\r\n]/g, "");
 }
 
 export type CustomFont = {
@@ -33,8 +37,7 @@ async function getCustomFonts(): Promise<CustomFont[]> {
 
 // Регистрируем все пользовательские @font-face в одном <style>. Перевешиваем
 // блок целиком при каждом изменении — это проще и достаточно быстро.
-async function injectCustomFontFaces(): Promise<void> {
-  const customFonts = await getCustomFonts();
+function injectCustomFontFaces(customFonts: CustomFont[]): void {
   document.getElementById(customFontFacesId)?.remove();
   if (customFonts.length === 0) return;
 
@@ -52,23 +55,30 @@ async function injectCustomFontFaces(): Promise<void> {
 
   const style = document.createElement("style");
   style.id = customFontFacesId;
-  style.innerHTML = css;
+  style.textContent = css;
   document.head.appendChild(style);
 }
 
 async function updateFont() {
   const gen = ++updateGeneration;
-  await injectCustomFontFaces();
+  const [savedFontValue, fontChangerEnabled, customFonts] = await Promise.all([
+    window.yandexMusicMod.getStorageValue("font-changer/savedFont"),
+    window.yandexMusicMod.getStorageValue("font-changer/enabled"),
+    getCustomFonts(),
+  ]);
   if (gen !== updateGeneration) return;
 
-  const savedFontValue = await window.yandexMusicMod.getStorageValue("font-changer/savedFont");
-  const fontChangerEnabled = await window.yandexMusicMod.getStorageValue("font-changer/enabled");
-  const customFonts = await getCustomFonts();
-  if (gen !== updateGeneration) return;
+  document.getElementById(stylesheetName)?.remove();
+  if (!fontChangerEnabled) {
+    document.getElementById(customFontFacesId)?.remove();
+    return;
+  }
+
+  injectCustomFontFaces(customFonts);
 
   // Сначала ищем среди встроенных, потом среди пользовательских
   const builtIn = availableFonts.find((font) => font.name === savedFontValue);
-  const custom = customFonts.find((font) => font.name === savedFontValue);
+  const custom = customFonts.find((font) => font.id === savedFontValue || font.name === savedFontValue);
   const savedFont = builtIn || custom || availableFonts[0];
 
   console.log("[font-changer]", {
@@ -76,10 +86,6 @@ async function updateFont() {
     fontChangerEnabled,
     customFontsCount: customFonts.length,
   });
-
-  document.getElementById(stylesheetName)?.remove();
-
-  if (!fontChangerEnabled) return;
 
   if (!savedFont) {
     console.error("[font-changer]", "No font found");
@@ -90,7 +96,7 @@ async function updateFont() {
 
   const styleSheet = document.createElement("style");
   styleSheet.id = stylesheetName;
-  styleSheet.innerHTML = `* {
+  styleSheet.textContent = `* {
   font-family: "${escapeCssString(savedFont.family)}" !important;
 }
 ${extraStylesheet}

@@ -12,7 +12,7 @@ let reconnectDelay = 3_000;
 let pollTimer = null;
 let lastActivityKey = null;
 let lastStartTimestamp = null;
-let connecting = false;
+let connectionAttemptId = 0;
 
 function clampRpcText(value) {
   if (typeof value !== "string") return undefined;
@@ -23,8 +23,12 @@ function clampRpcText(value) {
 }
 
 function destroyClient(target) {
+  if (!target) return;
   try {
-    target?.destroy?.();
+    target.removeAllListeners?.();
+    Promise.resolve(target.destroy?.()).catch((error) => {
+      console.warn("[DISCORD RPC] Failed to destroy old client:", error);
+    });
   } catch (error) {
     console.warn("[DISCORD RPC] Failed to destroy old client:", error);
   }
@@ -34,6 +38,7 @@ function scheduleReconnect(reason) {
   if (reconnectTimer) return;
   console.warn(`[DISCORD RPC] Reconnecting after ${reason} in ${reconnectDelay}ms`);
 
+  connectionAttemptId++;
   const staleClient = client;
   client = null;
   lastActivityKey = null;
@@ -47,17 +52,20 @@ function scheduleReconnect(reason) {
 }
 
 async function initRpc() {
-  if (connecting || client) return;
-  connecting = true;
+  if (client) return;
+  const attemptId = ++connectionAttemptId;
 
   const nextClient = new Client({ clientId: CLIENT_ID });
   client = nextClient;
 
   const handleDisconnect = (eventName) => {
-    if (client === nextClient) scheduleReconnect(eventName);
+    if (client === nextClient && attemptId === connectionAttemptId) {
+      scheduleReconnect(eventName);
+    }
   };
 
   nextClient.on("ready", () => {
+    if (client !== nextClient || attemptId !== connectionAttemptId) return;
     reconnectDelay = 3_000;
     lastActivityKey = null;
     console.log("[DISCORD RPC] Connected");
@@ -70,9 +78,9 @@ async function initRpc() {
     await nextClient.login();
   } catch (error) {
     console.error("[DISCORD RPC] Login failed:", error);
-    if (client === nextClient) scheduleReconnect("login failure");
-  } finally {
-    connecting = false;
+    if (client === nextClient && attemptId === connectionAttemptId) {
+      scheduleReconnect("login failure");
+    }
   }
 }
 

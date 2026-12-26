@@ -11,24 +11,33 @@ onYandexApiResponse("api.music.yandex.net/account/about", async (response: any) 
 onYandexApiResponse("/editorial-promotion", async () => ({ promotions: [] }));
 onYandexApiResponse("/proxy/plus-red-alert/v1/alerts", async () => ({ alerts: [] }));
 
-onYandexApiResponse("api.music.yandex.net/get-file-info", async (response: any) => {
-  const data = response.data;
-  const trackId = new URL(response.url).searchParams.get("trackId");
-  if (!trackId || !data?.downloadInfo) return data;
-  if (String(data.downloadInfo.trackId) === trackId) return data;
+const VALID_QUALITIES = new Set<string>(Object.values(QualityEnum));
 
-  const trackData = await getTrackUrl(trackId, data.downloadInfo.quality as QualityEnum);
-  if (trackData.isErr()) {
-    console.error("[PlusUnlocker] Error getting track URL for ad bypass:", trackData.error);
-    return data;
-  }
+onYandexApiResponse(
+  "api.music.yandex.net/get-file-info",
+  async (response: any) => {
+    const data = response.data;
+    const trackId = new URL(response.url).searchParams.get("trackId");
+    if (!trackId || !data?.downloadInfo) return undefined;
+    if (String(data.downloadInfo.trackId) === trackId) return undefined;
 
-  return { ...data, downloadInfo: trackData.value };
-});
+    const rawQuality = String(data.downloadInfo.quality ?? "");
+    const quality = (VALID_QUALITIES.has(rawQuality) ? rawQuality : QualityEnum.NQ) as QualityEnum;
+    const trackData = await getTrackUrl(trackId, quality);
+    if (trackData.isErr()) {
+      console.error("[PlusUnlocker] Error getting track URL for ad bypass:", trackData.error);
+      return undefined;
+    }
+
+    return { ...data, downloadInfo: trackData.value };
+  },
+  { prepend: true },
+);
 
 onYandexApiResponse("api.music.yandex.net", async (response: any) => {
+  if (typeof response.url === "string" && response.url.includes("/tracks")) return undefined;
   const source = response.data;
-  if (!source || typeof source !== "object") return source;
+  if (!source || typeof source !== "object") return undefined;
 
   function walk(obj: any, callback: (node: any) => void): void {
     if (!obj || typeof obj !== "object") return;
@@ -46,24 +55,26 @@ onYandexApiResponse("api.music.yandex.net", async (response: any) => {
       ids.add(String(node.id));
     }
   });
-  if (ids.size === 0) return source;
+  if (ids.size === 0) return undefined;
 
   const trackMetaResponse = await getTracksInfo([...ids], true);
   if (trackMetaResponse.isErr()) {
     console.error("[PlusUnlocker] Error getting replacement images:", trackMetaResponse.error);
-    return source;
+    return undefined;
   }
 
   const metaById = new Map<string, any>(trackMetaResponse.value.map((meta: any) => [String(meta.id), meta]));
+  let modified = false;
   walk(source, (node) => {
     if (node?.type !== "music" || node?.id == null || !("realId" in node) || !("coverUri" in node) || !("ogImage" in node)) return;
     const meta = metaById.get(String(node.id));
     if (!meta) return;
     node.coverUri = meta.coverUri;
     node.ogImage = meta.ogImage;
+    modified = true;
   });
 
-  return source;
+  return modified ? source : undefined;
 });
 
 onYandexApiResponse("/donation", async () => ({ donations: [] }));

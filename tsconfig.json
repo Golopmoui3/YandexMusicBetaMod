@@ -34,5 +34,5 @@
     }
   },
   "include": ["./**/*"],
-  "exclude": ["src/mod/features/ui/components/playground/**/*"]
+  "exclude": ["src/mod/features/ui/components/playground/**/*", ".versions", "src/mod/dist"]
 }

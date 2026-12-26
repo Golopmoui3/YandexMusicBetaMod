@@ -34,19 +34,31 @@ function errorMessage(error) {
 
 function readSettings() {
   try {
-    if (!fs.existsSync(settingsFilePath)) return {};
-    const parsed = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    const raw = fs.readFileSync(settingsFilePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new SyntaxError("Settings file root is not a JSON object");
+    }
+    return parsed;
   } catch (error) {
-    console.warn("Failed to read settings, restoring defaults:", errorMessage(error));
-    return {};
+    if (error && error.code === "ENOENT") return {};
+    throw error;
   }
 }
 
 function writeSettings(settings) {
   const tmpPath = `${settingsFilePath}.${randomUUID()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(settings, null, 2), "utf8");
-  fs.renameSync(tmpPath, settingsFilePath);
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(settings, null, 2), "utf8");
+    fs.renameSync(tmpPath, settingsFilePath);
+  } catch (error) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // best-effort temp cleanup
+    }
+    throw error;
+  }
 }
 
 function validateSettingKey(key) {
@@ -61,12 +73,31 @@ function validateSettingValue(value) {
   if (Buffer.byteLength(serialized, "utf8") > MAX_SETTING_VALUE_BYTES) throw new RangeError("Setting value is too large");
 }
 
-const initialSettings = readSettings();
-if (!initialSettings.downloadFolderPath) initialSettings.downloadFolderPath = defaultDownloadPath;
 try {
-  writeSettings(initialSettings);
+  const settingsExisted = fs.existsSync(settingsFilePath);
+  let initialSettings;
+  try {
+    initialSettings = readSettings();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      const backupPath = `${settingsFilePath}.corrupt.${Date.now()}`;
+      try {
+        fs.copyFileSync(settingsFilePath, backupPath);
+        console.warn(`[yandexMusicMod] Backed up corrupt settings to ${backupPath}`);
+      } catch (backupError) {
+        console.warn("[yandexMusicMod] Failed to back up corrupt settings:", errorMessage(backupError));
+      }
+      initialSettings = {};
+    } else {
+      throw error;
+    }
+  }
+  if (!settingsExisted || !initialSettings.downloadFolderPath) {
+    initialSettings.downloadFolderPath = initialSettings.downloadFolderPath || defaultDownloadPath;
+    writeSettings(initialSettings);
+  }
 } catch (error) {
-  console.error("[yandexMusicMod] Failed to initialize settings file:", error);
+  console.error("[yandexMusicMod] Failed to initialize settings file:", errorMessage(error));
 }
 
 function isAllowedYandexHost(hostname) {
@@ -83,6 +114,30 @@ function parseYandexHttpsUrl(rawUrl) {
     throw new TypeError("Only HTTPS URLs on Yandex domains are allowed");
   }
   return url.toString();
+}
+
+function assertAllowedSender(event) {
+  const frameUrl = event?.senderFrame?.url;
+  if (typeof frameUrl !== "string" || frameUrl.length === 0) {
+    throw new Error("Blocked IPC call from unknown frame");
+  }
+  let parsed;
+  try {
+    parsed = new URL(frameUrl);
+  } catch {
+    throw new Error("Blocked IPC call from invalid frame URL");
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol === "file:" || protocol === "app:" || protocol === "music:" || protocol === "music-application:") {
+    return;
+  }
+  if (protocol === "https:" && isAllowedYandexHost(parsed.hostname)) {
+    return;
+  }
+  if (protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+    return;
+  }
+  throw new Error(`Blocked IPC call from unauthorized origin: ${parsed.origin}`);
 }
 
 function validateDirectoryPath(folderPath, mustExist = false) {
@@ -105,13 +160,15 @@ function runFfmpeg(args) {
   });
 }
 
-electron.ipcMain.handle("yandexMusicMod.getStorageValue", (_event, key) => {
+electron.ipcMain.handle("yandexMusicMod.getStorageValue", (event, key) => {
+  assertAllowedSender(event);
   validateSettingKey(key);
   const settings = readSettings();
-  return settings[key] !== undefined ? settings[key] : null;
+  return Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : null;
 });
 
-electron.ipcMain.handle("yandexMusicMod.setStorageValue", (_event, key, value) => {
+electron.ipcMain.handle("yandexMusicMod.setStorageValue", (event, key, value) => {
+  assertAllowedSender(event);
   validateSettingKey(key);
   validateSettingValue(value);
   const settings = readSettings();
@@ -123,14 +180,16 @@ electron.ipcMain.handle("yandexMusicMod.setStorageValue", (_event, key, value) =
   }
 });
 
-electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async () => {
+electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async (event) => {
+  assertAllowedSender(event);
   const result = await electron.dialog.showOpenDialog({ properties: ["openDirectory"], title: "Выберите папку для загрузки треков" });
   if (result.canceled || result.filePaths.length === 0) return { success: false, path: null };
   return { success: true, path: validateDirectoryPath(result.filePaths[0], true) };
 });
 
-electron.ipcMain.handle("yandexMusicMod.openFolder", async (_event, folderPath) => {
+electron.ipcMain.handle("yandexMusicMod.openFolder", async (event, folderPath) => {
   try {
+    assertAllowedSender(event);
     const safePath = validateDirectoryPath(folderPath, true);
     const openError = await electron.shell.openPath(safePath);
     return openError ? { success: false, error: openError } : { success: true };
@@ -139,7 +198,8 @@ electron.ipcMain.handle("yandexMusicMod.openFolder", async (_event, folderPath) 
   }
 });
 
-electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadInfo, trackMeta, customDownloadPath = null) => {
+electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (event, downloadInfo, trackMeta, customDownloadPath = null) => {
+  assertAllowedSender(event);
   let trackDecryptedPath = null;
   let trackTempFilePath = null;
   let trackCoverPath = null;
@@ -173,12 +233,12 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     const trackFilePath = path.join(saveFolder, `${trackFileName}.${fileExtension}`);
     trackDecryptedPath = path.join(saveFolder, `.${randomUUID()}.dec.${fileExtension}`);
     trackTempFilePath = path.join(saveFolder, `.${randomUUID()}.${fileExtension}`);
-    trackCoverPath = path.join(saveFolder, `.${randomUUID()}.jpg`);
 
     const response = await axios.get(downloadUrl, {
       responseType: "arraybuffer",
       timeout: 60_000,
       maxContentLength: 1024 * 1024 * 1024,
+      maxRedirects: 0,
       validateStatus: () => true,
     });
     if (response.status !== 200) throw new Error(`Download failed with HTTP ${response.status}`);
@@ -187,7 +247,6 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     await fs.promises.writeFile(trackDecryptedPath, Buffer.from(decryptedData));
     await runFfmpeg(["-hide_banner", "-loglevel", "error", "-i", trackDecryptedPath, "-c", "copy", "-y", trackTempFilePath]);
 
-    const ffmpegArgs = ["-hide_banner", "-loglevel", "error", "-i", trackTempFilePath];
     let hasCover = false;
 
     if (typeof trackMeta.coverUri === "string" && trackMeta.coverUri.length > 0) {
@@ -198,13 +257,16 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
         const coverResponse = await axios.get(coverUrl, {
           responseType: "arraybuffer",
           timeout: 30_000,
+          maxContentLength: 20 * 1024 * 1024,
+          maxRedirects: 0,
           validateStatus: () => true,
         });
-        const contentType = String(coverResponse.headers?.["content-type"] || "").toLowerCase();
+        const contentType = String(coverResponse.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+        const coverExt = contentType === "image/png" ? "png" : contentType === "image/jpeg" || contentType === "image/jpg" ? "jpg" : null;
         const coverBuffer = Buffer.from(coverResponse.data || []);
-        if (coverResponse.status === 200 && contentType.startsWith("image/") && coverBuffer.byteLength > 0) {
+        if (coverResponse.status === 200 && coverExt && coverBuffer.byteLength > 0) {
+          trackCoverPath = path.join(saveFolder, `.${randomUUID()}.${coverExt}`);
           await fs.promises.writeFile(trackCoverPath, coverBuffer);
-          ffmpegArgs.push("-i", trackCoverPath, "-map", "0:a:0", "-map", "1:v:0", "-disposition:v:0", "attached_pic");
           hasCover = true;
         }
       } catch (error) {
@@ -212,13 +274,10 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
       }
     }
 
-    if (!hasCover) ffmpegArgs.push("-map", "0:a:0");
-    ffmpegArgs.push("-c", "copy");
-    if (fileExtension === "mp3") ffmpegArgs.push("-id3v2_version", "3");
-
+    const metadataArgs = [];
     const addMetadata = (key, value) => {
       if (value !== undefined && value !== null && String(value).length > 0) {
-        ffmpegArgs.push("-metadata", `${key}=${String(value)}`);
+        metadataArgs.push("-metadata", `${key}=${String(value)}`);
       }
     };
 
@@ -231,8 +290,27 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
     addMetadata("date", trackMeta.albums?.[0]?.year);
     addMetadata("releaseDate", trackMeta.albums?.[0]?.releaseDate);
     addMetadata("encoded_by", "yandexMusicMod");
-    ffmpegArgs.push("-y", trackFilePath);
-    await runFfmpeg(ffmpegArgs);
+
+    const buildFinalFfmpegArgs = (includeCover) => {
+      const args = ["-hide_banner", "-loglevel", "error", "-i", trackTempFilePath];
+      if (includeCover && trackCoverPath) {
+        args.push("-i", trackCoverPath, "-map", "0:a:0", "-map", "1:v:0", "-disposition:v:0", "attached_pic");
+      } else {
+        args.push("-map", "0:a:0");
+      }
+      args.push("-c", "copy");
+      if (fileExtension === "mp3") args.push("-id3v2_version", "3");
+      args.push(...metadataArgs, "-y", trackFilePath);
+      return args;
+    };
+
+    try {
+      await runFfmpeg(buildFinalFfmpegArgs(hasCover));
+    } catch (error) {
+      if (!hasCover) throw error;
+      console.warn("FFmpeg muxing with cover art failed, retrying without cover:", errorMessage(error));
+      await runFfmpeg(buildFinalFfmpegArgs(false));
+    }
 
     return { ok: true };
   } catch (error) {
@@ -250,8 +328,9 @@ electron.ipcMain.handle("yandexMusicMod.downloadTrack", async (_event, downloadI
   }
 });
 
-electron.ipcMain.handle("yandexMusicMod.openDownloadDirectory", async () => {
+electron.ipcMain.handle("yandexMusicMod.openDownloadDirectory", async (event) => {
   try {
+    assertAllowedSender(event);
     const saveFolder = validateDirectoryPath(readSettings().downloadFolderPath || defaultDownloadPath);
     fs.mkdirSync(saveFolder, { recursive: true });
     const openError = await electron.shell.openPath(saveFolder);

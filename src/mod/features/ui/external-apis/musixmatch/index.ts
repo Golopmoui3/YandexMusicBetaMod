@@ -118,7 +118,7 @@ class MusixmatchApi {
         return err(signedUrlResult.error.message);
       }
 
-      const response = await this.client.get(`${MUSIXMATCH_API_URL}${signedUrlResult.value}`, {
+      const response = await this.client.get(signedUrlResult.value, {
         headers: {
           "x-mxm-endpoint": "background",
         },
@@ -132,6 +132,16 @@ class MusixmatchApi {
             ? message.body
             : `Musixmatch API error (status ${statusCode ?? "unknown"})`,
         );
+      }
+
+      const macroCalls = message?.body?.macro_calls;
+      if (macroCalls && typeof macroCalls === "object") {
+        const callStatuses = Object.values(macroCalls)
+          .map((call: any) => call?.message?.header?.status_code)
+          .filter((code): code is number => typeof code === "number");
+        if (callStatuses.length > 0 && callStatuses.every((code) => code !== 200)) {
+          return err(`Musixmatch macro calls failed (statuses: ${callStatuses.join(", ")})`);
+        }
       }
 
       return ok(message.body as AllMetaResponse);

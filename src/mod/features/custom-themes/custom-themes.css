@@ -1,6 +1,6 @@
 :root {
-  --yandexMusicModPalette-50: color-mix(in srgb, var(--yandexMusicModAccent) 6%, black 93%);
-  --yandexMusicModPalette-100: color-mix(in srgb, var(--yandexMusicModAccent) 9%, black 95%);
+  --yandexMusicModPalette-50: color-mix(in srgb, var(--yandexMusicModAccent) 6%, black 94%);
+  --yandexMusicModPalette-100: color-mix(in srgb, var(--yandexMusicModAccent) 9%, black 91%);
   --yandexMusicModPalette-200: color-mix(in srgb, var(--yandexMusicModAccent) 30%, black 70%);
   --yandexMusicModPalette-300: color-mix(in srgb, var(--yandexMusicModAccent) 40%, black 60%);
   --yandexMusicModPalette-400: color-mix(in srgb, var(--yandexMusicModAccent) 50%, black 50%);

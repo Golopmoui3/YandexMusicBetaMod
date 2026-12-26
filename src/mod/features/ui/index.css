@@ -2,7 +2,7 @@
 
 @plugin "tailwindcss-animate";
 
-@custom-variant dark (&:is(.ym-dark-theme *));
+@custom-variant dark (&:is(.dark *, .ym-dark-theme *));
 
 :root {
   --radius: 0.625rem;
@@ -19,8 +19,8 @@
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -113,11 +113,9 @@
 }
 
 @layer base {
-  * {
+  :is(#yandex-music-mod-sidebar, #mod-sheet-container, [data-radix-popper-content-wrapper], [role="dialog"]),
+  :is(#yandex-music-mod-sidebar, #mod-sheet-container, [data-radix-popper-content-wrapper], [role="dialog"]) * {
     @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
   }
 }
 

@@ -195,7 +195,7 @@ function installWorkerHooks() {
         if (
           customThemeEnabled &&
           !customThemeDisableVibeAnimation &&
-          (message?.payload?.backgroundColor || message?.payload?.collectionHue) &&
+          (message?.payload?.backgroundColor !== undefined || message?.payload?.collectionHue !== undefined) &&
           !message?.payload?.isYandexMusicMod
         ) {
           setTimeout(updateVibeBackgroundColor, 500);
@@ -206,7 +206,7 @@ function installWorkerHooks() {
       const originalTerminate = worker.terminate.bind(worker);
       worker.terminate = () => {
         vibeWorkers.delete(worker);
-        window.__workers = window.__workers.filter((entry) => entry !== worker);
+        window.__workers = (window.__workers || []).filter((entry) => entry !== worker);
         originalTerminate();
       };
       return worker;

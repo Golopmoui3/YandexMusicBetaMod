@@ -18,32 +18,43 @@ function findFiberNode(element) {
  */
 function getRootFiber(fiber) {
   let current = fiber;
-  while (current?.return) {
+  const visited = new Set();
+  while (current?.return && !visited.has(current)) {
+    visited.add(current);
     current = current.return;
   }
   return current || null;
 }
 
 /**
- * Traverse and inspect the React Fiber tree.
+ * Traverse and inspect the React Fiber tree iteratively to avoid stack overflow or cycles.
  * @param {Object} fiber - The starting Fiber node.
  * @param {Function} isFoundCallback - A function to call for each Fiber node.
- * @param {number} depth - Used internally for recursive depth tracking.
+ * @param {number} depth - Starting depth.
  * @returns {any} The result if found, null otherwise.
  */
 function traverseFiber(fiber, isFoundCallback, depth = 0) {
   if (!fiber) return null;
 
-  const result = isFoundCallback(fiber, depth);
-  if (result !== null && result !== undefined) return result;
+  const visited = new Set();
+  const stack = [{ node: fiber, depth }];
 
-  // Check child fibers
-  const childResult = traverseFiber(fiber.child, isFoundCallback, depth + 1);
-  if (childResult !== null && childResult !== undefined) return childResult;
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    const current = entry.node;
+    if (!current || visited.has(current)) continue;
+    visited.add(current);
 
-  // Check sibling fibers
-  const siblingResult = traverseFiber(fiber.sibling, isFoundCallback, depth);
-  if (siblingResult !== null && siblingResult !== undefined) return siblingResult;
+    const result = isFoundCallback(current, entry.depth);
+    if (result !== null && result !== undefined) return result;
+
+    if (current.sibling && !visited.has(current.sibling)) {
+      stack.push({ node: current.sibling, depth: entry.depth });
+    }
+    if (current.child && !visited.has(current.child)) {
+      stack.push({ node: current.child, depth: entry.depth + 1 });
+    }
+  }
 
   return null;
 }

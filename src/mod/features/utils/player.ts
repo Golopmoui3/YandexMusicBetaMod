@@ -15,7 +15,7 @@ let hasAdsInPlayer = false;
 
 function isPlayerSection(element: Element): boolean {
   return PLAYERBAR_CSS_MODULE_PREFIXES.some(
-    (prefix) => !!element.querySelector(`[class*="${prefix}"]`),
+    (prefix) => element.matches(`[class*="${prefix}"]`) || !!element.querySelector(`[class*="${prefix}"]`),
   );
 }
 
@@ -149,7 +149,11 @@ export function getTrackMeta(): Result<any, string> {
       return err("upgrade_promocode");
     }
     hasAdsInPlayer = false;
-    return ok(stored);
+    try {
+      return ok(typeof structuredClone === "function" ? structuredClone(stored) : JSON.parse(JSON.stringify(stored)));
+    } catch {
+      return ok({ ...stored });
+    }
   }
 
   const anchor = findReactAnchor();

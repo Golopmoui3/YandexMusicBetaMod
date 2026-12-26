@@ -61,9 +61,17 @@ window.__getPlayerState = () => {
 
   if ("error" in result) {
     // upgrade_promocode - штатный ответ для аккаунтов без Плюса, это не ошибка.
-    if (!result.error.includes("upgrade_promocode")) {
-      captureError("Error getting player state", result.error);
+    if (result.error.includes("upgrade_promocode")) {
+      lastGoodData = null;
+      return {
+        enabled: isRpcEnabled,
+        showModButton: showModButton,
+        showArtist: showArtist,
+        data: null,
+      };
     }
+
+    captureError("Error getting player state", result.error);
 
     if (lastGoodData && Date.now() - lastGoodAt < GRACE_PERIOD_MS) {
       return { enabled: isRpcEnabled, showModButton: showModButton, showArtist: showArtist, data: lastGoodData };
@@ -88,14 +96,30 @@ window.__getPlayerState = () => {
   };
 };
 
+const touchedKeys = new Set<string>();
+
 window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
-  if (key === "discordRPC/enabled") isRpcEnabled = value !== false;
-  if (key === "discordRPC/showModButton") showModButton = value !== false;
-  if (key === "discordRPC/showArtist") showArtist = value !== false;
+  if (key === "discordRPC/enabled") {
+    touchedKeys.add(key);
+    isRpcEnabled = value !== false;
+  }
+  if (key === "discordRPC/showModButton") {
+    touchedKeys.add(key);
+    showModButton = value !== false;
+  }
+  if (key === "discordRPC/showArtist") {
+    touchedKeys.add(key);
+    showArtist = value !== false;
+  }
 });
 
 (async () => {
-  isRpcEnabled = (await window.yandexMusicMod.getStorageValue("discordRPC/enabled")) === false ? false : true;
-  showModButton = (await window.yandexMusicMod.getStorageValue("discordRPC/showModButton")) === false ? false : true;
-  showArtist = (await window.yandexMusicMod.getStorageValue("discordRPC/showArtist")) === false ? false : true;
+  const [enabled, modButton, artist] = await Promise.all([
+    window.yandexMusicMod.getStorageValue("discordRPC/enabled"),
+    window.yandexMusicMod.getStorageValue("discordRPC/showModButton"),
+    window.yandexMusicMod.getStorageValue("discordRPC/showArtist"),
+  ]);
+  if (!touchedKeys.has("discordRPC/enabled")) isRpcEnabled = enabled !== false;
+  if (!touchedKeys.has("discordRPC/showModButton")) showModButton = modButton !== false;
+  if (!touchedKeys.has("discordRPC/showArtist")) showArtist = artist !== false;
 })();

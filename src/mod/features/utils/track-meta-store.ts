@@ -136,12 +136,24 @@ function indexFileInfoEntry(entry: any): void {
   void fetchTrackMeta(normalizedTrackId);
 
   const candidates: string[] = [];
-  const visit = (value: any): void => {
-    if (typeof value === "string" && /^https?:\/\//i.test(value)) candidates.push(value);
-    else if (Array.isArray(value)) value.forEach(visit);
-    else if (value && typeof value === "object") Object.values(value).forEach(visit);
+  const collectUrlField = (value: unknown): void => {
+    if (typeof value === "string" && /^https?:\/\//i.test(value)) {
+      candidates.push(value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string" && /^https?:\/\//i.test(item)) candidates.push(item);
+      }
+    }
   };
-  visit(entry);
+
+  collectUrlField(entry.url);
+  collectUrlField(entry.urls);
+  collectUrlField(entry.src);
+  if (entry.downloadInfo && typeof entry.downloadInfo === "object") {
+    collectUrlField(entry.downloadInfo.url);
+    collectUrlField(entry.downloadInfo.urls);
+    collectUrlField(entry.downloadInfo.src);
+  }
 
   for (const candidate of candidates) {
     const key = normalizeAudioUrl(candidate);
@@ -161,7 +173,12 @@ function trackIdFromAudio(audio: HTMLAudioElement | null): string | null {
 async function syncCurrentFromAudio(): Promise<void> {
   const audio = window.__yamodGetActiveAudio?.() ?? null;
   const id = trackIdFromAudio(audio);
-  if (!id || (id === currentTrackId && currentTrackMeta)) return;
+  if (!id) {
+    currentTrackId = null;
+    currentTrackMeta = null;
+    return;
+  }
+  if (id === currentTrackId && currentTrackMeta) return;
 
   const changed = id !== currentTrackId;
   currentTrackId = id;
@@ -189,12 +206,15 @@ export function initTrackMetaStore(): void {
       const singleId = url.searchParams.get("trackId");
       const batchIds = url.searchParams.get("trackIds");
 
+      const batchList = batchIds ? batchIds.split(",").map((id) => id.trim()).filter(Boolean) : [];
+      const fallbackId = singleId || (batchList.length === 1 ? batchList[0] : null);
+
       if (Array.isArray(data?.result)) {
         data.result.forEach(indexFileInfoEntry);
       } else if (data?.result && typeof data.result === "object") {
-        indexFileInfoEntry({ trackId: singleId, ...data.result });
+        indexFileInfoEntry(fallbackId ? { trackId: fallbackId, ...data.result } : data.result);
       } else if (data && typeof data === "object") {
-        indexFileInfoEntry({ trackId: singleId || batchIds?.split(",")[0], ...data });
+        indexFileInfoEntry(fallbackId ? { trackId: fallbackId, ...data } : data);
       }
     } catch (error) {
       console.warn("[track-meta-store] response handler error:", error);

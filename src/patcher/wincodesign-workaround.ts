@@ -43,11 +43,19 @@ export async function applyWincodesignWorkaround(): Promise<void> {
 
   // Ищем bunx-кэш папку с актуальной версией electron-builder
   const tempDir = os.tmpdir();
-  const candidates = fs
-    .readdirSync(tempDir)
-    .filter((name) => name.startsWith("bunx-") && name.includes("electron-builder"))
-    .map((name) => path.join(tempDir, name, "node_modules", "7zip-bin", "win", "x64", "7za.exe"))
-    .filter((p) => fs.existsSync(p));
+  const findCandidates = () =>
+    fs
+      .readdirSync(tempDir)
+      .filter((name) => name.startsWith("bunx-") && name.includes("electron-builder"))
+      .map((name) => path.join(tempDir, name, "node_modules", "7zip-bin", "win", "x64", "7za.exe"))
+      .filter((p) => fs.existsSync(p));
+
+  let candidates = findCandidates();
+  if (candidates.length === 0) {
+    console.log("⏳ Прогреваю bunx-кэш electron-builder для применения 7za-wrapper...");
+    await $`bunx electron-builder --version`.quiet().nothrow();
+    candidates = findCandidates();
+  }
 
   if (candidates.length === 0) {
     console.log(`⚠️  bunx-кэш electron-builder не найден — обёртка будет применена при следующей сборке`);

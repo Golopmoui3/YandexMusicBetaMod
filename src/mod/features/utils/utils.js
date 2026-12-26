@@ -71,15 +71,43 @@ export function initFetchInterceptor() {
   };
 }
 
+function cloneRequestWithUrl(sourceRequest, nextUrl) {
+  const init = {
+    method: sourceRequest.method,
+    headers: new Headers(sourceRequest.headers),
+    mode: sourceRequest.mode,
+    credentials: sourceRequest.credentials,
+    cache: sourceRequest.cache,
+    redirect: sourceRequest.redirect,
+    referrer: sourceRequest.referrer,
+    referrerPolicy: sourceRequest.referrerPolicy,
+    integrity: sourceRequest.integrity,
+    keepalive: sourceRequest.keepalive,
+    signal: sourceRequest.signal,
+  };
+  if (sourceRequest.body !== null && sourceRequest.method !== "GET" && sourceRequest.method !== "HEAD") {
+    init.body = sourceRequest.body;
+    init.duplex = "half";
+  }
+  return new Request(nextUrl, init);
+}
+
+function isJsonResponse(response) {
+  if (response.status === 204 || response.status === 205 || response.status === 304) return false;
+  const contentType = response.headers.get("content-type") || "";
+  return /(?:^|\/|\+)json(?:$|;)/i.test(contentType);
+}
+
 async function yandexApiFetch(initialRequest) {
   let request = initialRequest;
 
   for (const entry of YandexApiOnRequestHandlers) {
     if (!request.url.includes(entry.url)) continue;
     try {
-      const override = await entry.handler(request);
+      const handlerInput = request.bodyUsed ? request : request.clone();
+      const override = await entry.handler(handlerInput);
       if (override !== undefined && override !== null) {
-        request = override instanceof Request ? override : new Request(override, request);
+        request = override instanceof Request ? override : cloneRequestWithUrl(request, override);
       }
     } catch (error) {
       console.error("[yandexMusicMod] Request interceptor error:", error);
@@ -90,8 +118,9 @@ async function yandexApiFetch(initialRequest) {
   if (matchingResponseHandlers.length === 0) return originalFetch(request);
 
   const response = await originalFetch(request);
-  let data;
+  if (!isJsonResponse(response)) return response;
 
+  let data;
   try {
     data = await response.clone().json();
   } catch {
@@ -131,6 +160,16 @@ export function onYandexApiRequest(urlMatch, handler) {
   YandexApiOnRequestHandlers.push({ url: urlMatch, handler });
 }
 
-export function onYandexApiResponse(urlMatch, handler) {
-  YandexApiOnResponseHandlers.push({ url: urlMatch, handler });
+/**
+ * @param {string} urlMatch
+ * @param {(context: { url: string, data: any }) => any} handler
+ * @param {{ prepend?: boolean }} [options]
+ */
+export function onYandexApiResponse(urlMatch, handler, options = {}) {
+  const entry = { url: urlMatch, handler };
+  if (options && options.prepend) {
+    YandexApiOnResponseHandlers.unshift(entry);
+  } else {
+    YandexApiOnResponseHandlers.push(entry);
+  }
 }

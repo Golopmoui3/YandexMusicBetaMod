@@ -38,26 +38,48 @@ type AppMeta = {
   downloadUrl: string;
 };
 
-function numericVersion(version: unknown): number[] {
-  if (typeof version !== "string" || !version.trim()) return [];
-  return version
-    .replace(/^app-/, "")
-    .split(/[.+-]/)
+function parseSemver(version: string): { core: number[]; prerelease: string[] } {
+  const cleaned = version.trim().replace(/^app-/, "").replace(/^v/i, "").split("+")[0] ?? "";
+  const [coreRaw = "", prereleaseRaw = ""] = cleaned.split("-", 2);
+  const core = coreRaw
+    .split(".")
     .map((part) => Number.parseInt(part, 10))
     .filter(Number.isFinite);
+  const prerelease = prereleaseRaw ? prereleaseRaw.split(".").filter(Boolean) : [];
+  return { core, prerelease };
 }
 
 function isNewerVersion(latest: unknown, current: unknown): boolean {
   if (typeof latest !== "string" || typeof current !== "string" || !latest.trim() || !current.trim()) {
     return false;
   }
-  const left = numericVersion(latest);
-  const right = numericVersion(current);
-  const length = Math.max(left.length, right.length);
+  const left = parseSemver(latest);
+  const right = parseSemver(current);
+  const coreLength = Math.max(left.core.length, right.core.length);
 
-  for (let index = 0; index < length; index++) {
-    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+  for (let index = 0; index < coreLength; index++) {
+    const difference = (left.core[index] ?? 0) - (right.core[index] ?? 0);
     if (difference !== 0) return difference > 0;
+  }
+
+  if (left.prerelease.length === 0 && right.prerelease.length > 0) return true;
+  if (left.prerelease.length > 0 && right.prerelease.length === 0) return false;
+
+  const preLength = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let index = 0; index < preLength; index++) {
+    const lPart = left.prerelease[index];
+    const rPart = right.prerelease[index];
+    if (lPart === undefined) return false;
+    if (rPart === undefined) return true;
+    const lNum = /^\d+$/.test(lPart) ? Number.parseInt(lPart, 10) : null;
+    const rNum = /^\d+$/.test(rPart) ? Number.parseInt(rPart, 10) : null;
+    if (lNum !== null && rNum !== null) {
+      if (lNum !== rNum) return lNum > rNum;
+    } else if (lNum !== null || rNum !== null) {
+      return rNum !== null;
+    } else if (lPart !== rPart) {
+      return lPart > rPart;
+    }
   }
 
   return false;
@@ -154,18 +176,16 @@ export default function App() {
     appMetaQuery.isSuccess && isNewerVersion(appMetaQuery.data.modStable, CURRENT_VERSION);
 
   const sheetTrigger = (
-    <>
-      <SheetTrigger className="flex w-full items-center justify-center gap-2.5 rounded-full border-2 border-[var(--ym-outline-color-primary-disabled)] p-[5px] text-[var(--ym-controls-color-primary-text-enabled_variant)] transition-colors duration-100 ease-in-out hover:bg-[var(--ym-surface-color-primary-enabled-list)] px-6">
-        <div className="h-[25px] w-[25px] bg-contain bg-no-repeat" style={{ backgroundImage: `url(${logo})` }} />
-        <span className="trigger-text hidden lg:inline">Меню мода</span>
-      </SheetTrigger>
-      <Toaster position="bottom-right" />
-      <NewYearSnowfallAnimation />
-    </>
+    <SheetTrigger className="flex w-full items-center justify-center gap-2.5 rounded-full border-2 border-[var(--ym-outline-color-primary-disabled)] p-[5px] text-[var(--ym-controls-color-primary-text-enabled_variant)] transition-colors duration-100 ease-in-out hover:bg-[var(--ym-surface-color-primary-enabled-list)] px-6">
+      <div className="h-[25px] w-[25px] bg-contain bg-no-repeat" style={{ backgroundImage: `url(${logo})` }} />
+      <span className="trigger-text hidden lg:inline">Меню мода</span>
+    </SheetTrigger>
   );
 
   return (
     <ThemeProvider>
+      <Toaster position="bottom-right" />
+      <NewYearSnowfallAnimation />
       <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
         {mountNode && createPortal(sheetTrigger, mountNode)}
         <SheetContent side="left" className="w-full" onOpenAutoFocus={(event) => event.preventDefault()}>
@@ -190,7 +210,7 @@ export default function App() {
 
             <div className="flex items-center gap-2">
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger asChild>
                   <Button variant="outline" size="icon" onClick={() => window.open(DISCORD_INVITE_URL, "_blank", "noreferrer")}>
                     <FaDiscord className="text-blue-500 h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
                   </Button>
@@ -199,7 +219,7 @@ export default function App() {
               </Tooltip>
 
               <Tooltip>
-                <TooltipTrigger>
+                <TooltipTrigger asChild>
                   <Button variant="outline" size="icon" onClick={() => window.open(REPOSITORY_URL, "_blank", "noreferrer")}>
                     <FaGithub className="text-foreground h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
                   </Button>

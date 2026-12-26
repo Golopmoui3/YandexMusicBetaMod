@@ -6,10 +6,11 @@ export async function prettifyDirectory(directory: string): Promise<void> {
   const files = fs.readdirSync(directory, { withFileTypes: true });
 
   for (const file of files) {
+    if (file.isSymbolicLink()) continue;
     const fullPath = path.join(directory, file.name);
 
     if (file.isDirectory()) {
-      if (file.name === "node_modules") {
+      if (file.name === "node_modules" || file.name === "yandexMusicMod") {
         continue;
       }
       await prettifyDirectory(fullPath);

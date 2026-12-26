@@ -3,7 +3,7 @@ div[class*="NavbarDesktop_logoWrapper__"],
 div[class*="NavbarDesktop_subTitle__"] {
   display: none !important;
 }
-* {
+:root {
   --ym-spacer-size-xxxl: 1rem !important;
 }
 

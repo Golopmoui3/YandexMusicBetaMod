@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import importlib.util
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -11,6 +12,8 @@ SCRIPT_PATH = REPO_ROOT / "scripts" / "prepare-apk.py"
 spec = importlib.util.spec_from_file_location("prepare_apk", SCRIPT_PATH)
 assert spec and spec.loader
 prepare_apk = importlib.util.module_from_spec(spec)
+# Python 3.12 dataclasses resolve string annotations via sys.modules[__module__]
+sys.modules[spec.name] = prepare_apk
 spec.loader.exec_module(prepare_apk)
 
 

@@ -4,8 +4,10 @@ const stylesheetName = "yandex-music-mod-custom-themes-style";
 const allowedMenuItems = new Set(["concerts", "non-music", "kids"]);
 let disableVibeAnimationTimer: ReturnType<typeof setInterval> | null = null;
 let customThemeEnabled = false;
+let customThemeDisableVibeAnimation = false;
 let customThemeAccent = "#4A9EFF";
 let updateGeneration = 0;
+const vibeWorkers = new Set<Worker>();
 
 function stopDisableTimer() {
   if (disableVibeAnimationTimer !== null) {
@@ -41,6 +43,7 @@ async function updateTheme() {
     : [];
 
   customThemeEnabled = enabled;
+  customThemeDisableVibeAnimation = disableVibeAnimation;
   customThemeAccent = accent;
   document.getElementById(stylesheetName)?.remove();
   stopDisableTimer();
@@ -177,7 +180,24 @@ function installWorkerHooks() {
 
       const originalPostMessage = worker.postMessage.bind(worker);
       worker.postMessage = ((message: any, transfer?: Transferable[]) => {
-        if ((message?.payload?.backgroundColor || message?.payload?.collectionHue) && !message?.payload?.isYandexMusicMod) {
+        const isVibeMessage =
+          message?.source === "vibe" ||
+          (typeof message?.type === "string" && message.type.includes("vibe")) ||
+          message?.payload?.backgroundColor !== undefined ||
+          message?.payload?.collectionHue !== undefined;
+        if (isVibeMessage) {
+          const isNewVibeWorker = !vibeWorkers.has(worker);
+          vibeWorkers.add(worker);
+          if (isNewVibeWorker && customThemeEnabled && customThemeDisableVibeAnimation && !message?.payload?.isYandexMusicMod) {
+            setTimeout(() => sendMessageToWorkers("vibe-animation-worker-disable", undefined), 0);
+          }
+        }
+        if (
+          customThemeEnabled &&
+          !customThemeDisableVibeAnimation &&
+          (message?.payload?.backgroundColor || message?.payload?.collectionHue) &&
+          !message?.payload?.isYandexMusicMod
+        ) {
           setTimeout(updateVibeBackgroundColor, 500);
         }
         return transfer ? originalPostMessage(message, transfer) : originalPostMessage(message);
@@ -185,6 +205,7 @@ function installWorkerHooks() {
 
       const originalTerminate = worker.terminate.bind(worker);
       worker.terminate = () => {
+        vibeWorkers.delete(worker);
         window.__workers = window.__workers.filter((entry) => entry !== worker);
         originalTerminate();
       };
@@ -205,11 +226,12 @@ function installWorkerHooks() {
 }
 
 function sendMessageToWorkers(type: string, payload: unknown) {
-  for (const worker of window.__workers || []) {
+  for (const worker of Array.from(vibeWorkers)) {
     try {
       worker.postMessage({ source: "vibe", type, payload });
     } catch {
-      window.__workers = window.__workers.filter((entry) => entry !== worker);
+      vibeWorkers.delete(worker);
+      window.__workers = (window.__workers || []).filter((entry) => entry !== worker);
     }
   }
 }

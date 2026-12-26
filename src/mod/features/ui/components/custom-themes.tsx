@@ -56,17 +56,15 @@ export function CustomThemes() {
         "custom-themes/disableVibeAnimation",
       );
       const disableExplicitMark =
-        (await (window as any).yandexMusicMod.getStorageValue("custom-themes/disableExplicitMark")) === false
-          ? false
-          : true;
+        (await (window as any).yandexMusicMod.getStorageValue("custom-themes/disableExplicitMark")) === true;
       const hiddenMenuItems = await (window as any).yandexMusicMod.getStorageValue("custom-themes/hideMenuItems");
 
-      setCustomColorsEnabled(colorsEnabled || false);
+      setCustomColorsEnabled(colorsEnabled === true);
       setSelectedAccentColor(accentColor || ACCENT_COLORS[0]!);
       setPlayerColorsReplaceEnabled(playerColorsReplaceEnabled);
-      setDisableVibeAnimation(disableVibeAnimation);
+      setDisableVibeAnimation(disableVibeAnimation === true);
       setDisableExplicitMark(disableExplicitMark);
-      setHiddenMenuItems(hiddenMenuItems || []);
+      setHiddenMenuItems(Array.isArray(hiddenMenuItems) ? hiddenMenuItems : []);
     })();
   }, []);
 

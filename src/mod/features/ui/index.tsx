@@ -24,6 +24,17 @@ Sentry.init({
     }
     return event;
   },
+  beforeSendTransaction: (event) => {
+    if (window.__yandexMusicModAnalyticsEnabled !== true) return null;
+
+    delete event.user;
+    if (event.request) {
+      delete event.request.cookies;
+      delete event.request.data;
+      delete event.request.headers;
+    }
+    return event;
+  },
 });
 
 const queryClient = new QueryClient();

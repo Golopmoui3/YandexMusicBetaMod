@@ -30,7 +30,7 @@ function readOAuthToken(): string | undefined {
 
 function requestHeaders(skipAuth = false): Record<string, string> {
   const result: Record<string, string> = {
-    "X-Yandex-Music-Client": `YandexMusicDesktopAppWindows/${window.VERSION}`,
+    "X-Yandex-Music-Client": `YandexMusicDesktopAppWindows/${window.VERSION || "unknown"}`,
     "X-Yandex-Music-Frontend": "new",
     "X-Yandex-Music-Without-Invocation-Info": "1",
   };
@@ -67,16 +67,17 @@ export async function getTrackUrl(trackId: string, quality: QualityEnum): Promis
     const normalizedTrackId = String(trackId).trim();
     if (!normalizedTrackId) return err("Track ID is empty");
 
-    const timestamp = Math.floor(Date.now() / 1000);
     const audioCodecs = ["flac", "aac", "he-aac", "mp3", "flac-mp4", "aac-mp4", "he-aac-mp4"];
     const transports = "encraw";
-    const signResult = await getSign({
-      data: `${timestamp}${normalizedTrackId}${quality}${audioCodecs.join("")}${transports}`,
-      secretKey: SECRET_KEY,
-    });
-    if (signResult.isErr()) return err(signResult.error);
 
     for (let attempt = 0; attempt < 10; attempt++) {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signResult = await getSign({
+        data: `${timestamp}${normalizedTrackId}${quality}${audioCodecs.join("")}${transports}`,
+        secretKey: SECRET_KEY,
+      });
+      if (signResult.isErr()) return err(signResult.error);
+
       const response = await yandexMusicClient.get("/get-file-info", {
         headers: requestHeaders(),
         params: {

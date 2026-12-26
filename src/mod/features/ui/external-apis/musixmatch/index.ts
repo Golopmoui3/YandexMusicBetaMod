@@ -31,8 +31,6 @@ class MusixmatchApi {
     this.client = axios.create({
       baseURL: MUSIXMATCH_API_URL,
       headers: {
-        "Accept-Encoding": "gzip",
-        "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 9; ASUS_I005DA Build/PI)",
         "x-mxm-endpoint": "default",
       },
     });
@@ -120,19 +118,23 @@ class MusixmatchApi {
         return err(signedUrlResult.error.message);
       }
 
-      // Create a custom client instance with specific headers for this endpoint
-      const response = await axios.get(`${MUSIXMATCH_API_URL}${signedUrlResult.value}`, {
+      const response = await this.client.get(`${MUSIXMATCH_API_URL}${signedUrlResult.value}`, {
         headers: {
-          "accept-encoding": "gzip",
-          Cookie: this.cookie,
+          "x-mxm-endpoint": "background",
         },
       });
 
-      if (response.data.message.header.status_code !== 200) {
-        return err(response.data.message.body);
+      const message = response.data?.message;
+      const statusCode = message?.header?.status_code;
+      if (statusCode !== 200) {
+        return err(
+          typeof message?.body === "string"
+            ? message.body
+            : `Musixmatch API error (status ${statusCode ?? "unknown"})`,
+        );
       }
 
-      return ok(response.data.message.body as AllMetaResponse);
+      return ok(message.body as AllMetaResponse);
     } catch (error: any) {
       return err(error.message);
     }

@@ -27,8 +27,24 @@ navigator.sendBeacon = function () {
 function resolveRequestUrl(input) {
   if (input instanceof Request) return input.url;
   if (input instanceof URL) return input.href;
-  if (typeof input === "string") return new URL(input, window.location.href).href;
+  if (typeof input === "string") {
+    try {
+      return new URL(input, window.location.href).href;
+    } catch {
+      return "";
+    }
+  }
   return "";
+}
+
+function isYandexMusicApiUrl(url) {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "api.music.yandex.net";
+  } catch {
+    return false;
+  }
 }
 
 function isBlockedAnalyticsUrl(url) {
@@ -46,7 +62,7 @@ export function initFetchInterceptor() {
       return new Response(null, { status: 204 });
     }
 
-    if (url.startsWith("https://api.music.yandex.net")) {
+    if (isYandexMusicApiUrl(url)) {
       const request = input instanceof Request ? new Request(input, init) : new Request(url, init);
       return yandexApiFetch(request);
     }
@@ -60,9 +76,13 @@ async function yandexApiFetch(initialRequest) {
 
   for (const entry of YandexApiOnRequestHandlers) {
     if (!request.url.includes(entry.url)) continue;
-    const override = await entry.handler(request);
-    if (override !== undefined && override !== null) {
-      request = override instanceof Request ? override : new Request(override, request);
+    try {
+      const override = await entry.handler(request);
+      if (override !== undefined && override !== null) {
+        request = override instanceof Request ? override : new Request(override, request);
+      }
+    } catch (error) {
+      console.error("[yandexMusicMod] Request interceptor error:", error);
     }
   }
 
@@ -82,10 +102,14 @@ async function yandexApiFetch(initialRequest) {
   let wasModified = false;
 
   for (const entry of matchingResponseHandlers) {
-    const nextValue = await entry.handler({ url: request.url, data: modifiedData });
-    if (nextValue !== undefined) {
-      modifiedData = nextValue;
-      wasModified = true;
+    try {
+      const nextValue = await entry.handler({ url: request.url, data: modifiedData });
+      if (nextValue !== undefined) {
+        modifiedData = nextValue;
+        wasModified = true;
+      }
+    } catch (error) {
+      console.error("[yandexMusicMod] Response interceptor error:", error);
     }
   }
 

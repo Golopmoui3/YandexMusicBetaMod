@@ -20,12 +20,15 @@ export function initAudioElementTracker(): void {
   };
 
   const trackAudio = (audio: HTMLAudioElement) => {
+    if (audioElements.has(audio)) return;
     audioElements.add(audio);
     const updateWhilePlaying = () => {
       if (!audio.paused) markActive(audio);
     };
     audio.addEventListener("play", () => markActive(audio));
     audio.addEventListener("playing", () => markActive(audio));
+    audio.addEventListener("seeked", () => markActive(audio));
+    audio.addEventListener("loadedmetadata", () => markActive(audio));
     audio.addEventListener("timeupdate", updateWhilePlaying);
 
     if (audioElements.size > MAX_TRACKED_AUDIO_ELEMENTS) {
@@ -42,6 +45,17 @@ export function initAudioElementTracker(): void {
     if (tagName.toLowerCase() === "audio") trackAudio(element as HTMLAudioElement);
     return element;
   } as typeof document.createElement;
+
+  if (typeof window.Audio === "function") {
+    const OriginalAudio = window.Audio;
+    window.Audio = new Proxy(OriginalAudio, {
+      construct(target, args, newTarget) {
+        const audio = Reflect.construct(target, args, newTarget) as HTMLAudioElement;
+        trackAudio(audio);
+        return audio;
+      },
+    });
+  }
 
   window.__yamodGetActiveAudio = (): HTMLAudioElement | null => {
     const loaded = [...audioElements].filter(

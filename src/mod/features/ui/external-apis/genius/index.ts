@@ -17,11 +17,7 @@ class GeniusApi {
 	private static readonly BASE_URL = "https://api.genius.com";
 
 	private static readonly COMMON_HEADERS = {
-		"Accept-Encoding": "gzip",
 		Authorization: `Bearer ${GENIUS_LOGGED_OUT_TOKEN}`,
-		Connection: "Keep-Alive",
-		Host: "api.genius.com",
-		"User-Agent": "okhttp/4.10.0, Genius/7.8.1.4575 (Android; Android 9; Asus ASUS_I005DA)",
 		"X-Genius-Android-Version": "7.8.1.4575",
 		"x-genius-app-background-request": "0",
 		"X-Genius-Logged-Out": "true",
@@ -35,7 +31,12 @@ class GeniusApi {
 				.get(url, {
 					headers: GeniusApi.COMMON_HEADERS,
 				})
-				.then((response) => response.data.response as T),
+				.then((response) => {
+					if (!response.data || response.data.response === undefined) {
+						throw new Error("Invalid Genius API response");
+					}
+					return response.data.response as T;
+				}),
 			(error) => new Error(`Genius API request failed: ${error}`),
 		);
 	}

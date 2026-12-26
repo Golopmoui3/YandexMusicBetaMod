@@ -59,11 +59,16 @@ export function ExperimentsToggle() {
   const handleSave = async () => {
     if (!selectedExperimentId || !editedValue) return;
 
+    let parsedValue: unknown;
+    try {
+      parsedValue = JSON.parse(editedValue);
+    } catch {
+      toast.error("Ошибка: Некорректный JSON формат");
+      return;
+    }
+
     setIsSaving(true);
     try {
-      // Parse and validate JSON
-      const parsedValue = JSON.parse(editedValue);
-
       // Update override array
       const newOverrides = [...accountExperimentsOverride];
       const existingIndex = newOverrides.findIndex((override) => override.id === selectedExperimentId);
@@ -81,7 +86,7 @@ export function ExperimentsToggle() {
 
       toast.success(`Эксперимент "${selectedExperimentId}" сохранен`);
     } catch (error) {
-      toast.error("Ошибка: Некорректный JSON формат");
+      toast.error("Ошибка при сохранении эксперимента");
     } finally {
       setIsSaving(false);
     }
@@ -136,11 +141,11 @@ export function ExperimentsToggle() {
       setAccountExperiments(experiments);
 
       // Auto-select first experiment if none selected
-      if (!selectedExperimentId && experiments.length > 0) {
-        setSelectedExperimentId(experiments[0]!.id);
+      if (experiments.length > 0) {
+        setSelectedExperimentId((current) => current || experiments[0]!.id);
       }
     }
-  }, [accountExperimentsQuery.data, selectedExperimentId]);
+  }, [accountExperimentsQuery.data]);
 
   // Update edited value when selected experiment changes
   useEffect(() => {
@@ -207,16 +212,24 @@ export function ExperimentsToggle() {
                 <Button
                   variant="destructive"
                   size="icon"
+                  disabled={isSaving}
                   onClick={async () => {
-                    const newOverrides = accountExperimentsOverride.filter(
-                      (override) => override.id !== selectedExperimentId,
-                    );
-                    await (window as any).yandexMusicMod.setStorageValue(
-                      "settings/accountExperimentsOverride",
-                      newOverrides,
-                    );
-                    setAccountExperimentsOverride(newOverrides);
-                    toast.success(`Переопределение "${selectedExperimentId}" удалено`);
+                    setIsSaving(true);
+                    try {
+                      const newOverrides = accountExperimentsOverride.filter(
+                        (override) => override.id !== selectedExperimentId,
+                      );
+                      await (window as any).yandexMusicMod.setStorageValue(
+                        "settings/accountExperimentsOverride",
+                        newOverrides,
+                      );
+                      setAccountExperimentsOverride(newOverrides);
+                      toast.success(`Переопределение "${selectedExperimentId}" удалено`);
+                    } catch {
+                      toast.error("Ошибка при удалении переопределения");
+                    } finally {
+                      setIsSaving(false);
+                    }
                   }}
                 >
                   <Trash2 className="h-4 w-4" />

@@ -38,7 +38,8 @@ type AppMeta = {
   downloadUrl: string;
 };
 
-function numericVersion(version: string): number[] {
+function numericVersion(version: unknown): number[] {
+  if (typeof version !== "string" || !version.trim()) return [];
   return version
     .replace(/^app-/, "")
     .split(/[.+-]/)
@@ -46,7 +47,10 @@ function numericVersion(version: string): number[] {
     .filter(Number.isFinite);
 }
 
-function isNewerVersion(latest: string, current: string): boolean {
+function isNewerVersion(latest: unknown, current: unknown): boolean {
+  if (typeof latest !== "string" || typeof current !== "string" || !latest.trim() || !current.trim()) {
+    return false;
+  }
   const left = numericVersion(latest);
   const right = numericVersion(current);
   const length = Math.max(left.length, right.length);

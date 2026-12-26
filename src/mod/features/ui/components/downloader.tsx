@@ -84,24 +84,51 @@ export function Downloader() {
     if (!result.success) toast.error("Не удалось открыть папку", { description: result.error });
   };
 
-  const pageType = window.location.href.includes("/artist")
+  const [locationHref, setLocationHref] = useState(() => window.location.href);
+
+  useEffect(() => {
+    const syncHref = () => {
+      setLocationHref((current) => (current === window.location.href ? current : window.location.href));
+    };
+    window.addEventListener("popstate", syncHref);
+    window.addEventListener("hashchange", syncHref);
+    const interval = window.setInterval(syncHref, 500);
+    return () => {
+      window.removeEventListener("popstate", syncHref);
+      window.removeEventListener("hashchange", syncHref);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const parsedLocation = (() => {
+    try {
+      return new URL(locationHref);
+    } catch {
+      return null;
+    }
+  })();
+  const pathname = parsedLocation?.pathname ?? "";
+  const urlParams = parsedLocation?.searchParams ?? new URLSearchParams();
+
+  const pageType = locationHref.includes("/artist")
     ? PageType.ARTIST
-    : window.location.href.includes("/playlists")
+    : locationHref.includes("/playlists")
       ? PageType.PLAYLIST
-      : window.location.href.includes("/album")
+      : locationHref.includes("/album")
         ? PageType.ALBUM
         : PageType.OTHER;
 
-  useEffect(() => setDownloadType(pageType), [pageType]);
+  useEffect(() => {
+    if (!operationRunningRef.current) setDownloadType(pageType);
+  }, [pageType]);
 
-  const urlParams = new URLSearchParams(window.location.search);
   const collectionId =
     pageType === PageType.ARTIST
-      ? urlParams.get("artistId")
+      ? urlParams.get("artistId") || pathname.match(/\/artist\/([^/?#]+)/)?.[1] || null
       : pageType === PageType.ALBUM
-        ? urlParams.get("albumId")
+        ? urlParams.get("albumId") || pathname.match(/\/album\/([^/?#]+)/)?.[1] || null
         : pageType === PageType.PLAYLIST
-          ? urlParams.get("playlistUuid")
+          ? urlParams.get("playlistUuid") || pathname.match(/\/playlists\/([^/?#]+)/)?.[1] || null
           : null;
 
   const trackMetaQuery = useQuery({
@@ -138,8 +165,11 @@ export function Downloader() {
       tracks.push(...result.value);
     }
 
+    let downloadedCount = 0;
+    let failedCount = 0;
+
     for (let index = 0; index < tracks.length; index++) {
-      if (isCancelled(operationId)) return;
+      if (isCancelled(operationId)) return { downloadedCount, failedCount, totalCount: tracks.length };
 
       const track = tracks[index];
       const trackTitle = `${track.artists?.map((artist: any) => artist.name).join(", ") || "Неизвестный артист"} - ${track.title || "Без названия"}`;
@@ -147,12 +177,14 @@ export function Downloader() {
       setDownloadProgress((index / tracks.length) * 100);
 
       if (track.available === false) {
+        failedCount++;
         toast.warning("Трек недоступен", { description: trackTitle });
         continue;
       }
 
       const downloadInfo = await getTrackUrl(String(track.id), quality);
       if (downloadInfo.isErr()) {
+        failedCount++;
         toast.error("Не удалось получить ссылку для загрузки", { description: trackTitle });
         continue;
       }
@@ -163,13 +195,17 @@ export function Downloader() {
         downloadFolderPath || undefined,
       );
       if (!downloadResult.ok) {
+        failedCount++;
         toast.error("Не удалось скачать трек", { description: downloadResult.error || trackTitle });
         continue;
       }
 
+      downloadedCount++;
       if (window.__yandexMusicModAnalyticsEnabled === true) Sentry.metrics.count("tracks_downloaded", 1);
       setDownloadProgress(((index + 1) / tracks.length) * 100);
     }
+
+    return { downloadedCount, failedCount, totalCount: tracks.length };
   }
 
   async function resolveTrackIds(): Promise<string[]> {
@@ -208,8 +244,16 @@ export function Downloader() {
 
     try {
       const trackIds = await resolveTrackIds();
-      await downloadTracks(trackIds, downloadQuality, operationId);
-      if (!isCancelled(operationId)) toast.success("Загрузка завершена");
+      const summary = await downloadTracks(trackIds, downloadQuality, operationId);
+      if (!isCancelled(operationId) && summary) {
+        if (summary.downloadedCount === 0) {
+          toast.error("Не удалось скачать ни одного трека");
+        } else if (summary.failedCount > 0) {
+          toast.warning(`Скачано ${summary.downloadedCount} из ${summary.totalCount} треков`);
+        } else {
+          toast.success("Загрузка завершена");
+        }
+      }
     } catch (error) {
       if (!isCancelled(operationId)) toast.error("Произошла ошибка", { description: String(error) });
     } finally {

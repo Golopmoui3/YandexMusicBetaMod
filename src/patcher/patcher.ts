@@ -264,13 +264,17 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
     indexJsContents,
     /window\.once\(["']ready-to-show["'],\s*\(\) => \{/,
     `window.once("ready-to-show", () => {
-      const accelerator = "CommandOrControl+Shift+I";
-      if (!electron.globalShortcut.isRegistered(accelerator)) {
-        electron.globalShortcut.register(accelerator, () => {
-          const focusedWindow = electron.BrowserWindow.getFocusedWindow();
-          if (focusedWindow && !focusedWindow.isDestroyed()) focusedWindow.webContents.toggleDevTools();
-        });
-      }`,
+      window.webContents.on("before-input-event", (event, input) => {
+        if (
+          input.type === "keyDown" &&
+          (input.control || input.meta) &&
+          input.shift &&
+          input.key.toLowerCase() === "i"
+        ) {
+          event.preventDefault();
+          if (!window.isDestroyed()) window.webContents.toggleDevTools();
+        }
+      });`,
     "ready-to-show handler",
   );
 
@@ -352,13 +356,11 @@ export async function processBuild(build: AppBuild): Promise<string[]> {
   if (discordPlaceholderCount !== 1) {
     fail(`Expected one Discord RPC placeholder, found ${discordPlaceholderCount}`);
   }
-  indexJsContents = indexJsContents.replace(
-    discordPlaceholder,
-    `\n\n// yandexMusicMod Discord RPC\n(async () => {\n${fs.readFileSync(
-      path.join(modSourcesDir, "features", "utils", "discordRPC.js"),
-      "utf8",
-    )}\n})();`,
-  );
+  const discordRpcSnippet = `\n\n// yandexMusicMod Discord RPC\n(async () => {\n${fs.readFileSync(
+    path.join(modSourcesDir, "features", "utils", "discordRPC.js"),
+    "utf8",
+  )}\n})();`;
+  indexJsContents = indexJsContents.replace(discordPlaceholder, () => discordRpcSnippet);
 
   const appModDirectory = path.join(buildModdedDir, "app", "yandexMusicMod");
   fs.cpSync(modCompiledDir, appModDirectory, { recursive: true });

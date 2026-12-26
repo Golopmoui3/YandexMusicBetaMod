@@ -46,11 +46,17 @@ BLOCKED_ENDPOINT_HOST = "127.0.0.1:9"
 QUALITY_LITERALS = ('"high_quality"', '"balanced"', '"efficient"', '"auto"', '"LOSSLESS"')
 QUALITY_LITERAL_BYTES = tuple(literal.encode("utf-8") for literal in QUALITY_LITERALS)
 QUALITY_MARKER = "# ymmod:lossless"
+PASSPORT_SIGNATURE_ERROR = "Internal error, application signature mismatch"
+PASSPORT_SIGNATURE_MARKER = "# ymmod:passport-signature"
+CONFLICTING_PERMISSION_PREFIXES = ("com.yandex.permission.",)
 
 SERIALIZED_VALUE_RE = re.compile(r'^\s*value\s*=\s*"([^"]*)"\s*$')
 FIELD_NAME_RE = re.compile(r"\s([A-Za-z0-9_$]+):(\S+)\s*$")
 METHOD_SIG_RE = re.compile(r"^\.method\s+(?P<flags>[^(]*?)\s*(?P<name>[^\s(]+)(?P<sig>\([^)]*\)\S+)\s*$")
 CONST_STRING_RE = re.compile(r'^(\s*const-string(?:/jumbo)?\s+\S+,\s*)"(https?://[^"]+)"(\s*)$')
+SMALI_LABEL_RE = re.compile(r"^\s*(:\w+)\s*$")
+SMALI_GOTO_RE = re.compile(r"^\s*goto(?:/16|/32)?\s+(:\w+)\s*$")
+SMALI_COND_RE = re.compile(r"^\s*(if-[a-z]+)\s+(v\d+|p\d+),\s*(:\w+)\s*$")
 
 
 @dataclass
@@ -80,6 +86,7 @@ class SmaliIndex:
     telemetry: list[Path] = field(default_factory=list)
     quality_enums: list[Path] = field(default_factory=list)
     ordinal_methods: list[Path] = field(default_factory=list)
+    passport_signature: list[Path] = field(default_factory=list)
     marker_files: list[Path] = field(default_factory=list)
 
 
@@ -144,6 +151,17 @@ def sanitize_manifest_splits(src_dir: Path, dry_run: bool = False) -> list[str]:
         for elem, name in to_remove:
             application.remove(elem)
             changes.append(f"application/meta-data: removed {name}")
+
+    # A mod-signed APK cannot redeclare Yandex shared permissions: if a genuine
+    # Yandex app (e.g. ru.yandex.key) already owns the permission, install fails
+    # with INSTALL_FAILED_DUPLICATE_PERMISSION. Keep <uses-permission> intact.
+    for child in list(root):
+        if child.tag != "permission":
+            continue
+        name = child.attrib.get(f"{{{ANDROID_NS}}}name", "")
+        if any(name.startswith(prefix) for prefix in CONFLICTING_PERMISSION_PREFIXES):
+            root.remove(child)
+            changes.append(f"manifest: removed <permission> {name}")
 
     if changes and not dry_run:
         tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
@@ -351,6 +369,8 @@ def scan_smali_tree(src_dir: Path) -> SmaliIndex:
             index.quality_enums.append(path)
         if b"Ljava/lang/Enum;->ordinal()I" in data:
             index.ordinal_methods.append(path)
+        if PASSPORT_SIGNATURE_ERROR.encode("utf-8") in data:
+            index.passport_signature.append(path)
         if b"# ymmod:" in data:
             index.marker_files.append(path)
     return index
@@ -464,6 +484,121 @@ def patch_empty_list_text(text: str, serialized_value: str) -> tuple[str, list[t
 
     if not replacements:
         return text, hits
+    return _join_smali(lines, trailing), hits
+
+
+def _next_executable_line(lines: list[str], start: int) -> int | None:
+    for index in range(start, len(lines)):
+        stripped = lines[index].strip()
+        if not stripped or stripped.startswith((".line", "#")):
+            continue
+        return index
+    return None
+
+
+def _guard_reaches_passport_error(
+    body: list[str], start: int, error_index: int, labels: dict[str, int]
+) -> bool:
+    """Follow fallthrough at conditional branches; track unconditional gotos/returns."""
+    cursor = start
+    seen: set[int] = set()
+    while 0 <= cursor < len(body):
+        if cursor in seen:
+            return False
+        seen.add(cursor)
+        line = body[cursor]
+        stripped = line.strip()
+        if not stripped or stripped.startswith((".line", "#")) or SMALI_LABEL_RE.match(stripped):
+            cursor += 1
+            continue
+        if cursor == error_index:
+            return True
+        if stripped.startswith(("return", "throw")):
+            return False
+        goto_match = SMALI_GOTO_RE.match(line)
+        if goto_match:
+            target = labels.get(goto_match.group(1))
+            if target is None:
+                return False
+            cursor = target
+            continue
+        cursor += 1
+    return False
+
+
+def patch_passport_signature_text(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Neutralize Passport releaseRuntimeChecks signature-mismatch crash guard.
+
+    Returns (new_text, hits) where hit = (branch detail, status).
+    """
+    lines, trailing = _split_smali(text)
+    hits: list[tuple[str, str]] = []
+    replacements: list[tuple[MethodSpan, list[str]]] = []
+
+    for method in reversed(_parse_methods(lines)):
+        body = lines[method.start + 1 : method.end]
+        error_index = next(
+            (
+                index
+                for index, line in enumerate(body)
+                if "const-string" in line and PASSPORT_SIGNATURE_ERROR in line
+            ),
+            None,
+        )
+        if error_index is None:
+            continue
+
+        labels: dict[str, int] = {}
+        for index, line in enumerate(body):
+            match = SMALI_LABEL_RE.match(line)
+            if match and match.group(1) not in labels:
+                labels[match.group(1)] = index
+
+        insertions: list[tuple[int, list[str]]] = []
+        for index, line in enumerate(body):
+            cond = SMALI_COND_RE.match(line)
+            if not cond or cond.group(1) not in ("if-eqz", "if-nez"):
+                continue
+            next_index = _next_executable_line(body, index + 1)
+            if next_index is None or not SMALI_GOTO_RE.match(body[next_index]):
+                continue
+            target_label = cond.group(3)
+            target_index = labels.get(target_label)
+            if target_index is None or not _guard_reaches_passport_error(
+                body, target_index, error_index, labels
+            ):
+                continue
+
+            branch_detail = f"{cond.group(1)} {cond.group(2)} @ {target_label}"
+            nearby = "\n".join(body[max(0, index - 4) : index])
+            if PASSPORT_SIGNATURE_MARKER in nearby:
+                hits.append((branch_detail, "already"))
+                continue
+
+            register = cond.group(2)
+            forced_value = "0x1" if cond.group(1) == "if-eqz" else "0x0"
+            insertions.append(
+                (
+                    index,
+                    [
+                        f"    {PASSPORT_SIGNATURE_MARKER}",
+                        f"    const/4 {register}, {forced_value}",
+                        "",
+                    ],
+                )
+            )
+            hits.append((branch_detail, "patched"))
+
+        if insertions:
+            new_body = list(body)
+            for insert_at, inserted in sorted(insertions, key=lambda item: item[0], reverse=True):
+                new_body[insert_at:insert_at] = inserted
+            replacements.append((method, new_body))
+
+    if not replacements:
+        return text, hits
+    for method, new_body in sorted(replacements, key=lambda item: item[0].start, reverse=True):
+        lines = _replace_method(lines, method, new_body)
     return _join_smali(lines, trailing), hits
 
 
@@ -780,6 +915,45 @@ def apply_signature_patches(
                     rel(enum_path),
                     f"no enum->{quality_info.descriptor} mapper methods found",
                 )
+
+    # 5. Passport runtime check: skip signature-mismatch crash guard.
+    if len(index.passport_signature) > 1:
+        note_problem(
+            "passport-signature",
+            "ambiguous",
+            "",
+            "multiple classes contain Passport signature mismatch error: "
+            + ", ".join(rel(path) for path in index.passport_signature),
+        )
+    elif not index.passport_signature:
+        note_problem(
+            "passport-signature",
+            "missing",
+            "",
+            f"no smali class contains {PASSPORT_SIGNATURE_ERROR!r}",
+        )
+    else:
+        path = index.passport_signature[0]
+        old_text = _read_smali(path)
+        new_text, hits = patch_passport_signature_text(old_text)
+        save(path, old_text, new_text)
+        if hits:
+            for detail, status in hits:
+                reports.append(
+                    PatchReport(
+                        target="passport-signature",
+                        status=status,
+                        path=rel(path),
+                        detail=f"bypassed {detail}",
+                    )
+                )
+        else:
+            note_problem(
+                "passport-signature",
+                "missing",
+                rel(path),
+                "no signature-mismatch guard branch found",
+            )
 
     problems = [report for report in reports if report.status in ("missing", "ambiguous")]
     if strict_targets and problems:

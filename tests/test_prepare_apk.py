@@ -276,6 +276,77 @@ DECOY_QUALITY_ENUM_SMALI = """\
 """
 
 
+PASSPORT_SIGNATURE_SMALI = """\
+.class public final Lf03;
+.super Ljava/lang/Object;
+.source "SourceFile"
+
+# direct methods
+.method private final k()Ljava/lang/Object;
+    .locals 8
+
+    :cond_6
+    invoke-static {}, LX;->a()Z
+    move-result v2
+
+    if-eqz v2, :cond_7
+
+    goto/16 :goto_4
+
+    :cond_7
+    invoke-static {}, LX;->b()Z
+    move-result v2
+
+    if-eqz v2, :cond_d
+
+    goto/16 :goto_3
+
+    :cond_d
+    move v2, v7
+
+    goto :goto_5
+
+    :cond_e
+    :goto_4
+    const-string v3, "releaseRuntimeChecks: valid alien signature: passed"
+
+    :cond_f
+    invoke-static {p1, p0}, Lcom/yandex/passport/internal/u;->b(Landroid/content/Context;Lio/appmetrica/analytics/IReporterYandex;)Z
+    move-result v2
+
+    :goto_5
+    if-eqz v2, :cond_10
+
+    goto :goto_7
+
+    :cond_10
+    invoke-virtual {v0}, Lcom/yandex/passport/internal/entities/i;->d()Z
+    move-result v0
+
+    if-eqz v0, :cond_11
+
+    sget-object v0, Lcom/yandex/passport/common/logger/b;->b:Lcom/yandex/passport/common/logger/b;
+    goto :goto_6
+
+    :cond_11
+    sget-object v0, Lcom/yandex/passport/common/logger/b;->b:Lcom/yandex/passport/common/logger/b;
+
+    :goto_6
+    new-instance v1, Ljava/lang/IllegalStateException;
+    const-string v2, "Internal error, application signature mismatch"
+    invoke-direct {v1, v2}, Ljava/lang/IllegalStateException;-><init>(Ljava/lang/String;)V
+    const-string v0, "Passport initial error: "
+    invoke-static {v0, v1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;)I
+    sget-object p0, Lkotlin/Unit;->a:Lkotlin/Unit;
+    return-object p0
+
+    :goto_7
+    sget-object p0, Lkotlin/Unit;->a:Lkotlin/Unit;
+    return-object p0
+.end method
+"""
+
+
 class TestPrepareApk(unittest.TestCase):
     def _write(self, root: Path, rel: str, content: str) -> Path:
         path = root / rel
@@ -323,6 +394,11 @@ class TestPrepareApk(unittest.TestCase):
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
                 'package="ru.yandex.music" android:isSplitRequired="true">\n'
+                '  <uses-permission android:name="com.yandex.permission.READ_CREDENTIALS"/>\n'
+                '  <permission android:name="com.yandex.permission.READ_CREDENTIALS" '
+                'android:protectionLevel="signature"/>\n'
+                '  <permission android:name="com.yandex.music.RELAY_PERMISSION" '
+                'android:protectionLevel="signature"/>\n'
                 '  <application android:isSplitRequired="true" android:requiredSplitTypes="base__abi">\n'
                 '    <meta-data android:name="com.android.vending.splits.required" android:value="true"/>\n'
                 '    <meta-data android:name="com.android.vending.derived.apk.id" android:value="1"/>\n'
@@ -343,6 +419,9 @@ class TestPrepareApk(unittest.TestCase):
             self.assertNotIn("com.android.vending.splits.required", updated)
             self.assertNotIn("com.android.vending.derived.apk.id", updated)
             self.assertIn("keep.me", updated)
+            self.assertNotIn('<permission android:name="com.yandex.permission.READ_CREDENTIALS"', updated)
+            self.assertIn('<uses-permission android:name="com.yandex.permission.READ_CREDENTIALS"', updated)
+            self.assertIn('<permission android:name="com.yandex.music.RELAY_PERMISSION"', updated)
 
             # Second run must be a no-op
             self.assertEqual(prepare_apk.sanitize_manifest_splits(src), [])
@@ -484,6 +563,30 @@ class TestPrepareApk(unittest.TestCase):
             self.assertEqual({r.status for r in quality2}, {"already"})
             for rel, before in first_bytes.items():
                 self.assertEqual(before, (src / rel).read_bytes())
+
+    def test_signature_patches_passport_signature_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._write(src, "smali/f03.smali", PASSPORT_SIGNATURE_SMALI)
+
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            passport = [r for r in reports if r.target == "passport-signature"]
+            self.assertEqual(len(passport), 1)
+            self.assertEqual(passport[0].status, "patched")
+            self.assertEqual(passport[0].path, "smali/f03.smali")
+
+            patched = (src / "smali/f03.smali").read_text(encoding="utf-8")
+            self.assertIn("# ymmod:passport-signature", patched)
+            self.assertIn("    :goto_5\n    # ymmod:passport-signature\n    const/4 v2, 0x1\n", patched)
+            self.assertEqual(patched.count("ymmod:passport-signature"), 1)
+            self.assertEqual(prepare_apk.validate_smali_file(src / "smali" / "f03.smali"), [])
+
+            before = (src / "smali" / "f03.smali").read_bytes()
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            passport2 = [r for r in reports2 if r.target == "passport-signature"]
+            self.assertEqual(len(passport2), 1)
+            self.assertEqual(passport2[0].status, "already")
+            self.assertEqual(before, (src / "smali" / "f03.smali").read_bytes())
 
     def test_signature_patches_strict_and_missing_targets(self):
         with tempfile.TemporaryDirectory() as tmp:

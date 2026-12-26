@@ -62,9 +62,9 @@ $env:KEYSTORE = "C:\path\to\ymmod.jks"
 
 ## Что исправлено для стабильности и установки
 
-- **Патчи по сигнатурам (`scripts/prepare-apk.py`)**: цели находятся по содержимому smali во всех `smali*`-каталогах и патчатся на месте (идемпотентно) — Plus-флаги `hasPlus`/`hasMusicSubscription`, пустые списки `donations`/`promotions` (skeleton-blocks), блокировка телеметрии `NetworkEndpoints` на `https://127.0.0.1:9/...`, принудительный `LOSSLESS` в мапперах качества. `--strict-targets` прерывает сборку, если цель не найдена; старые оверлеи из `patches/` для 2026.09.4 удалены.
+- **Патчи по сигнатурам (`scripts/prepare-apk.py`)**: цели находятся по содержимому smali во всех `smali*`-каталогах и патчатся на месте (идемпотентно) — Plus-флаги `hasPlus`/`hasMusicSubscription`, пустые списки `donations`/`promotions` (skeleton-blocks), блокировка телеметрии `NetworkEndpoints` на `https://127.0.0.1:9/...`, принудительный `LOSSLESS` в мапперах качества, обход Passport-проверки подписи (`Internal error, application signature mismatch`). `--strict-targets` прерывает сборку, если цель не найдена; старые оверлеи из `patches/` для 2026.09.4 удалены.
 
-- **Очистка метаданных сплитов (`scripts/prepare-apk.py`)**: после merge сплитов удаляются остаточные `android:isSplitRequired`, `requiredSplitTypes`, `splitTypes`, `com.android.vending.splits*`, `com.android.vending.derived.apk.id` и `res/xml/splits0.xml` (устраняет `INSTALL_FAILED_MISSING_SPLIT`).
+- **Очистка метаданных сплитов и конфликтующих permission (`scripts/prepare-apk.py`)**: после merge сплитов удаляются остаточные `android:isSplitRequired`, `requiredSplitTypes`, `splitTypes`, `com.android.vending.splits*`, `com.android.vending.derived.apk.id` и `res/xml/splits0.xml` (устраняет `INSTALL_FAILED_MISSING_SPLIT`). Объявления `<permission>` из пространства `com.yandex.permission.*` (например `READ_CREDENTIALS`) удаляются при сохранении `<uses-permission>` — иначе установка рядом с Яндекс Ключом падает с `INSTALL_FAILED_DUPLICATE_PERMISSION`.
 - **Безопасная правка `apktool.yml`**: корректно обновляется `minSdkVersion` как в кавычках (`'32'`), так и без них, на всех ОС (без поломки BSD `sed` на macOS и без повреждения YAML).
 - **Проверка упаковки итогового APK (`--check-apk`)**: автоматически проверяется, что `resources.arsc` хранится без сжатия (`STORED` — требование Android 11+ / `Failure [-124]`), отсутствуют остаточные `splits0.xml` и выводятся присутствующие ABI (`lib/*`).
 - **Поддержка `.apks` / `.xapk` / `.apkm`**: архивы автоматически распаковываются и собираются через `APKEditor`.
@@ -74,6 +74,7 @@ $env:KEYSTORE = "C:\path\to\ymmod.jks"
 
 1. Перед первой установкой удалите оригинальное приложение Яндекс Музыки — из-за другой подписи обновление поверх него завершится ошибкой `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 2. Для последующих обновлений мода без потери данных используйте один и тот же keystore.
+3. Конфликт с установленным Яндекс Ключом (`INSTALL_FAILED_DUPLICATE_PERMISSION`) обрабатывается автоматически: объявление `com.yandex.permission.READ_CREDENTIALS` удаляется из манифеста при сборке.
 
 ## Диагностика сбоев
 

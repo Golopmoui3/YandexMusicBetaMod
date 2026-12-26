@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       version_tag:
-        description: "Тег релиза (например: mobile-2026.09.4)"
+        description: "Тег релиза (например: mobile-2026.12.3)"
         required: true
         type: string
       min_sdk:
@@ -17,7 +17,7 @@ on:
         default: "26"
         type: string
       skip_quality_patches:
-        description: "Пропустить патчи принудительного LOSSLESS (x7o/z7o)"
+        description: "Пропустить патчи принудительного LOSSLESS (мапперы качества)"
         required: false
         default: false
         type: boolean

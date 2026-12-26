@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""APK build preparation, manifest sanitization, and verification helper for Mobile branch.
+"""APK build preparation, signature-based smali patching, manifest sanitization, and verification helper for Mobile branch.
 
 Uses only Python 3 standard library.
 """
@@ -7,12 +7,15 @@ Uses only Python 3 standard library.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID_NS)
@@ -34,6 +37,57 @@ SPLIT_META_NAMES = {
 QUALITY_PATCH_FILENAMES = {"x7o.smali", "z7o.smali"}
 IGNORE_OVERLAY_NAMES = {".gitkeep", ".DS_Store", "Thumbs.db"}
 IGNORE_OVERLAY_SUFFIXES = {".py", ".pyc", ".sh", ".ps1", ".md"}
+
+# Signature discovery markers for in-place patching across every smali* directory.
+ACCOUNT_SERIALIZED_FLAGS = ("hasPlus", "hasMusicSubscription")
+SKELETON_BLOCKS_METADATA = "skeleton-blocks"
+TELEMETRY_MARKER = "NetworkEndpoints(strmLog="
+BLOCKED_ENDPOINT_HOST = "127.0.0.1:9"
+QUALITY_LITERALS = ('"high_quality"', '"balanced"', '"efficient"', '"auto"', '"LOSSLESS"')
+QUALITY_LITERAL_BYTES = tuple(literal.encode("utf-8") for literal in QUALITY_LITERALS)
+QUALITY_MARKER = "# ymmod:lossless"
+
+SERIALIZED_VALUE_RE = re.compile(r'^\s*value\s*=\s*"([^"]*)"\s*$')
+FIELD_NAME_RE = re.compile(r"\s([A-Za-z0-9_$]+):(\S+)\s*$")
+METHOD_SIG_RE = re.compile(r"^\.method\s+(?P<flags>[^(]*?)\s*(?P<name>[^\s(]+)(?P<sig>\([^)]*\)\S+)\s*$")
+CONST_STRING_RE = re.compile(r'^(\s*const-string(?:/jumbo)?\s+\S+,\s*)"(https?://[^"]+)"(\s*)$')
+
+
+@dataclass
+class PatchReport:
+    target: str
+    status: str  # patched | already | missing | ambiguous
+    path: str = ""
+    detail: str = ""
+
+
+@dataclass
+class MethodSpan:
+    start: int
+    end: int
+    header: str
+    flags: str
+    name: str
+    params: str
+    ret: str
+
+
+@dataclass
+class SmaliIndex:
+    account: list[Path] = field(default_factory=list)
+    donations: list[Path] = field(default_factory=list)
+    promotions: list[Path] = field(default_factory=list)
+    telemetry: list[Path] = field(default_factory=list)
+    quality_enums: list[Path] = field(default_factory=list)
+    ordinal_methods: list[Path] = field(default_factory=list)
+    marker_files: list[Path] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class QualityEnumInfo:
+    descriptor: str
+    class_name: str
+    lossless_field: str
 
 
 def update_apktool_min_sdk(apktool_yml: Path, min_sdk: int, dry_run: bool = False) -> tuple[bool, int | None]:
@@ -141,16 +195,12 @@ def validate_smali_file(path: Path) -> list[str]:
 
 
 def validate_patches_dir(patches_dir: Path) -> list[str]:
-    """Validate all .smali files under patches/."""
+    """Validate all .smali files under patches/ (an empty overlay directory is allowed)."""
     if not patches_dir.is_dir():
         return [f"Patches directory not found: {patches_dir}"]
 
-    smali_files = sorted(patches_dir.rglob("*.smali"))
-    if not smali_files:
-        return [f"No .smali files found in {patches_dir}"]
-
     errors: list[str] = []
-    for smali in smali_files:
+    for smali in sorted(patches_dir.rglob("*.smali")):
         errors.extend(validate_smali_file(smali))
     return errors
 
@@ -162,7 +212,7 @@ def apply_overlay_patches(
     strict_targets: bool = False,
     dry_run: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Copy validated patch files into decoded apktool src_dir, filtering service files."""
+    """Copy validated overlay patch files into decoded apktool src_dir, filtering service files."""
     copied: list[str] = []
     warnings: list[str] = []
 
@@ -189,6 +239,556 @@ def apply_overlay_patches(
             shutil.copy2(item, target)
 
     return copied, warnings
+
+
+def _read_smali(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+def _split_smali(text: str) -> tuple[list[str], str]:
+    trailing = "\n" if text.endswith("\n") else ""
+    return text.splitlines(), trailing
+
+
+def _join_smali(lines: list[str], trailing: str) -> str:
+    return "\n".join(lines) + trailing
+
+
+def _parse_methods(lines: list[str]) -> list[MethodSpan]:
+    spans: list[MethodSpan] = []
+    start: int | None = None
+    for index, line in enumerate(lines):
+        if line.startswith(".method "):
+            start = index
+            continue
+        if not line.startswith(".end method") or start is None:
+            continue
+        header = lines[start]
+        match = METHOD_SIG_RE.match(header)
+        if match:
+            sig = match.group("sig")
+            sig_match = re.match(r"\(([^)]*)\)(\S+)$", sig)
+            if sig_match:
+                spans.append(
+                    MethodSpan(
+                        start=start,
+                        end=index,
+                        header=header,
+                        flags=match.group("flags").strip(),
+                        name=match.group("name"),
+                        params=sig_match.group(1),
+                        ret=sig_match.group(2),
+                    )
+                )
+        start = None
+    return spans
+
+
+def _replace_method(lines: list[str], method: MethodSpan, body: list[str]) -> list[str]:
+    return lines[: method.start] + [method.header, *body, ".end method"] + lines[method.end + 1 :]
+
+
+def _parse_serialized_fields(lines: list[str]) -> dict[str, tuple[str, str]]:
+    """Map Gson @SerializedName value -> (field_name, field_descriptor)."""
+    result: dict[str, tuple[str, str]] = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith(".field "):
+            index += 1
+            continue
+
+        field_match = FIELD_NAME_RE.search(line)
+        block: list[str] = []
+        cursor = index + 1
+        while cursor < len(lines):
+            nxt = lines[cursor]
+            if nxt.startswith((".field ", ".method ", "#")) or nxt.strip() == "":
+                break
+            block.append(nxt)
+            cursor += 1
+            if nxt.strip() == ".end field":
+                break
+
+        if field_match and any("Lcom/google/gson/annotations/SerializedName;" in entry for entry in block):
+            for entry in block:
+                value_match = SERIALIZED_VALUE_RE.match(entry)
+                if value_match:
+                    result[value_match.group(1)] = (field_match.group(1), field_match.group(2))
+                    break
+        index = cursor
+    return result
+
+
+def iter_smali_files(src_dir: Path) -> list[Path]:
+    files: list[Path] = []
+    for entry in sorted(src_dir.iterdir(), key=lambda item: item.name):
+        if not entry.is_dir():
+            continue
+        if entry.name != "smali" and not entry.name.startswith("smali_classes"):
+            continue
+        for root, dirs, names in os.walk(entry):
+            dirs.sort()
+            for name in sorted(names):
+                if name.endswith(".smali"):
+                    files.append(Path(root) / name)
+    return files
+
+
+def scan_smali_tree(src_dir: Path) -> SmaliIndex:
+    index = SmaliIndex()
+    for path in iter_smali_files(src_dir):
+        data = path.read_bytes()
+        if b'value = "hasPlus"' in data and b'value = "hasMusicSubscription"' in data:
+            index.account.append(path)
+        if b'value = "donations"' in data:
+            index.donations.append(path)
+        if b'value = "promotions"' in data:
+            index.promotions.append(path)
+        if TELEMETRY_MARKER.encode("utf-8") in data:
+            index.telemetry.append(path)
+        if all(literal in data for literal in QUALITY_LITERAL_BYTES):
+            index.quality_enums.append(path)
+        if b"Ljava/lang/Enum;->ordinal()I" in data:
+            index.ordinal_methods.append(path)
+        if b"# ymmod:" in data:
+            index.marker_files.append(path)
+    return index
+
+
+def patch_account_flags_text(text: str) -> tuple[str, list[tuple[str, str, str]]]:
+    """Force hasPlus/hasMusicSubscription getters in the Account DTO to return Boolean.TRUE.
+
+    Returns (new_text, hits) where hit = (serialized_flag, getter_name, status).
+    """
+    lines, trailing = _split_smali(text)
+    serialized = _parse_serialized_fields(lines)
+    target_fields: dict[str, str] = {}
+    for flag in ACCOUNT_SERIALIZED_FLAGS:
+        info = serialized.get(flag)
+        if info is not None and info[1] == "Ljava/lang/Boolean;":
+            target_fields[info[0]] = flag
+    if not target_fields:
+        return text, []
+
+    hits: list[tuple[str, str, str]] = []
+    replacements: list[tuple[MethodSpan, list[str], str, str]] = []
+    for method in _parse_methods(lines):
+        if method.ret != "Ljava/lang/Boolean;" or method.params != "":
+            continue
+        body = lines[method.start + 1 : method.end]
+        body_text = "\n".join(body)
+
+        marker_match = re.search(r"#\s*ymmod:plus-flag\s+(\S+)", body_text)
+        if marker_match and "Ljava/lang/Boolean;->TRUE" in body_text:
+            flag = marker_match.group(1)
+            if flag in ACCOUNT_SERIALIZED_FLAGS:
+                hits.append((flag, method.name, "already"))
+            continue
+
+        field_read = None
+        for entry in body:
+            read_match = re.search(
+                r"iget-object\s+\S+,\s*p0,\s*L[^;]+;->([A-Za-z0-9_$]+):Ljava/lang/Boolean;", entry
+            )
+            if read_match:
+                field_read = read_match.group(1)
+                break
+        if field_read in target_fields and "invoke-" not in body_text:
+            flag = target_fields[field_read]
+            new_body = [
+                "    .locals 0",
+                "",
+                f"    # ymmod:plus-flag {flag}",
+                "    sget-object p0, Ljava/lang/Boolean;->TRUE:Ljava/lang/Boolean;",
+                "",
+                "    return-object p0",
+            ]
+            replacements.append((method, new_body, flag, method.name))
+
+    for method, new_body, flag, name in reversed(replacements):
+        lines = _replace_method(lines, method, new_body)
+        hits.append((flag, name, "patched"))
+
+    hits.sort(key=lambda hit: ACCOUNT_SERIALIZED_FLAGS.index(hit[0]))
+    if not replacements:
+        return text, hits
+    return _join_smali(lines, trailing), hits
+
+
+def patch_empty_list_text(text: str, serialized_value: str) -> tuple[str, list[tuple[str, str]]]:
+    """Force the DTO getter for a List SerializedName field to return a fresh empty ArrayList.
+
+    Returns (new_text, hits) where hit = (getter_name, status).
+    """
+    lines, trailing = _split_smali(text)
+    serialized = _parse_serialized_fields(lines)
+    info = serialized.get(serialized_value)
+    if info is None or info[1] != "Ljava/util/List;":
+        return text, []
+    field_name = info[0]
+    marker = f"# ymmod:empty-list {serialized_value}"
+
+    hits: list[tuple[str, str]] = []
+    replacements: list[tuple[MethodSpan, list[str], str]] = []
+    for method in _parse_methods(lines):
+        if method.ret != "Ljava/util/List;" or method.params != "":
+            continue
+        body = lines[method.start + 1 : method.end]
+        body_text = "\n".join(body)
+
+        if marker in body_text and "Ljava/util/ArrayList;" in body_text:
+            hits.append((method.name, "already"))
+            continue
+
+        uses_field = any(
+            re.search(rf"iget-object\s+\S+,\s*p0,\s*L[^;]+;->{re.escape(field_name)}:Ljava/util/List;", entry)
+            for entry in body
+        )
+        if uses_field and not any("invoke-" in entry for entry in body):
+            new_body = [
+                "    .locals 1",
+                "",
+                f"    {marker}",
+                "    new-instance v0, Ljava/util/ArrayList;",
+                "",
+                "    invoke-direct {v0}, Ljava/util/ArrayList;-><init>()V",
+                "",
+                "    return-object v0",
+            ]
+            replacements.append((method, new_body, method.name))
+
+    for method, new_body, name in reversed(replacements):
+        lines = _replace_method(lines, method, new_body)
+        hits.append((name, "patched"))
+
+    if not replacements:
+        return text, hits
+    return _join_smali(lines, trailing), hits
+
+
+def _blocked_url(url: str) -> str | None:
+    parts = urlsplit(url)
+    if not parts.hostname:
+        return None
+    if parts.hostname == "127.0.0.1" and parts.port == 9:
+        return None
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    return f"https://{BLOCKED_ENDPOINT_HOST}{path}"
+
+
+def patch_telemetry_text(text: str) -> tuple[str, list[str], int]:
+    """Rewrite every http(s) const-string URL in the NetworkEndpoints class to blocked localhost URLs.
+
+    Returns (new_text, rewritten_pairs, already_blocked_count).
+    """
+    lines, trailing = _split_smali(text)
+    rewritten: list[str] = []
+    already = 0
+    for index, line in enumerate(lines):
+        match = CONST_STRING_RE.match(line)
+        if not match:
+            continue
+        url = match.group(2)
+        blocked = _blocked_url(url)
+        if blocked is None:
+            already += 1
+            continue
+        lines[index] = f'{match.group(1)}"{blocked}"{match.group(3)}'
+        rewritten.append(f"{url} -> {blocked}")
+    if not rewritten:
+        return text, rewritten, already
+    return _join_smali(lines, trailing), rewritten, already
+
+
+def find_quality_enums(paths: list[Path]) -> list[tuple[Path, QualityEnumInfo]]:
+    """Locate enum classes representing audio quality tiers and their LOSSLESS constant field."""
+    found: list[tuple[Path, QualityEnumInfo]] = []
+    for path in paths:
+        text = _read_smali(path)
+        if not all(literal in text for literal in QUALITY_LITERALS):
+            continue
+        lines, _ = _split_smali(text)
+        if not lines:
+            continue
+        class_match = re.search(r"^\.class\s+.*\benum\s+(L[^;\s]+;)", lines[0])
+        if not class_match:
+            continue
+        descriptor = class_match.group(1)
+        clinit = next((method for method in _parse_methods(lines) if method.name == "<clinit>"), None)
+        if clinit is None:
+            continue
+
+        sput_re = re.compile(r"sput-object\s+\S+,\s*" + re.escape(descriptor) + r"->([A-Za-z0-9_$]+):")
+        chunks: list[tuple[str, str]] = []
+        current: list[str] = []
+        for entry in lines[clinit.start + 1 : clinit.end]:
+            current.append(entry)
+            sput = sput_re.search(entry)
+            if sput:
+                chunks.append((sput.group(1), "\n".join(current)))
+                current = []
+
+        lossless_fields = [
+            field_name
+            for field_name, chunk_text in chunks
+            if '"high_quality"' in chunk_text and '"LOSSLESS"' in chunk_text
+        ]
+        if len(lossless_fields) != 1:
+            continue
+        found.append(
+            (
+                path,
+                QualityEnumInfo(
+                    descriptor=descriptor,
+                    class_name=descriptor[1:-1],
+                    lossless_field=lossless_fields[0],
+                ),
+            )
+        )
+    return found
+
+
+def patch_quality_text(
+    text: str, quality_infos: dict[str, QualityEnumInfo]
+) -> tuple[str, list[tuple[str, str, str]]]:
+    """Force enum->quality mapper methods to always return the LOSSLESS tier.
+
+    Returns (new_text, hits) where hit = (quality_descriptor, method_name, status).
+    """
+    lines, trailing = _split_smali(text)
+    hits: list[tuple[str, str, str]] = []
+    replacements: list[tuple[MethodSpan, list[str], str, str]] = []
+    for method in _parse_methods(lines):
+        info = quality_infos.get(method.ret)
+        if info is None or " static " not in f" {method.flags} ":
+            continue
+        body = lines[method.start + 1 : method.end]
+        body_text = "\n".join(body)
+
+        if QUALITY_MARKER in body_text and "sget-object" in body_text and info.descriptor in body_text:
+            hits.append((info.descriptor, method.name, "already"))
+            continue
+        if "Ljava/lang/Enum;->ordinal()I" not in body_text:
+            continue
+
+        new_body = [
+            "    .locals 1",
+            "",
+            f"    {QUALITY_MARKER}",
+            f"    sget-object v0, {info.descriptor}->{info.lossless_field}:{info.descriptor}",
+            "",
+            "    return-object v0",
+        ]
+        replacements.append((method, new_body, info.descriptor, method.name))
+
+    for method, new_body, descriptor, name in reversed(replacements):
+        lines = _replace_method(lines, method, new_body)
+        hits.append((descriptor, name, "patched"))
+
+    if not replacements:
+        return text, hits
+    return _join_smali(lines, trailing), hits
+
+
+def apply_signature_patches(
+    src_dir: Path,
+    skip_quality_patches: bool = False,
+    strict_targets: bool = False,
+    dry_run: bool = False,
+) -> list[PatchReport]:
+    """Discover patch targets by signature across all smali* dirs and patch them in place."""
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"Decoded source directory not found: {src_dir}")
+
+    index = scan_smali_tree(src_dir)
+    reports: list[PatchReport] = []
+
+    def rel(path: Path) -> str:
+        return path.relative_to(src_dir).as_posix()
+
+    def save(path: Path, old_text: str, new_text: str) -> None:
+        if new_text != old_text and not dry_run:
+            path.write_text(new_text, encoding="utf-8", newline="\n")
+
+    def find_metadata_candidates(paths: list[Path]) -> list[tuple[Path, str]]:
+        matched: list[tuple[Path, str]] = []
+        for path in paths:
+            text = _read_smali(path)
+            if f'"{SKELETON_BLOCKS_METADATA}"' in text:
+                matched.append((path, text))
+        return matched
+
+    def note_problem(target: str, status: str, path: str, detail: str) -> None:
+        reports.append(PatchReport(target=target, status=status, path=path, detail=detail))
+
+    # 1. Plus unlock: Account DTO hasPlus / hasMusicSubscription getters -> Boolean.TRUE.
+    if len(index.account) > 1:
+        note_problem(
+            "plus-flags",
+            "ambiguous",
+            "",
+            "multiple classes match hasPlus + hasMusicSubscription: "
+            + ", ".join(rel(path) for path in index.account),
+        )
+    elif not index.account:
+        note_problem(
+            "plus-flags",
+            "missing",
+            "",
+            "no smali class has Gson @SerializedName hasPlus and hasMusicSubscription",
+        )
+    else:
+        path = index.account[0]
+        old_text = _read_smali(path)
+        new_text, hits = patch_account_flags_text(old_text)
+        save(path, old_text, new_text)
+        for flag in ACCOUNT_SERIALIZED_FLAGS:
+            flag_hits = [hit for hit in hits if hit[0] == flag]
+            if flag_hits:
+                _, getter_name, status = flag_hits[0]
+                reports.append(
+                    PatchReport(
+                        target="plus-flags",
+                        status=status,
+                        path=rel(path),
+                        detail=f"{flag} via {getter_name}()",
+                    )
+                )
+            else:
+                note_problem("plus-flags", "missing", rel(path), f"getter for {flag} not found in Account DTO")
+
+    # 2. Donations / promotions block DTO getters -> empty ArrayList.
+    for target_name, serialized_value in (("donations", "donations"), ("promotions", "promotions")):
+        raw_candidates = index.donations if target_name == "donations" else index.promotions
+        candidates = find_metadata_candidates(raw_candidates)
+        if len(candidates) > 1:
+            note_problem(
+                target_name,
+                "ambiguous",
+                "",
+                f"multiple skeleton-blocks DTOs with SerializedName {serialized_value}: "
+                + ", ".join(rel(path) for path, _ in candidates),
+            )
+            continue
+        if not candidates:
+            note_problem(
+                target_name,
+                "missing",
+                "",
+                f"no {SKELETON_BLOCKS_METADATA} DTO with Gson @SerializedName {serialized_value}",
+            )
+            continue
+        path, old_text = candidates[0]
+        new_text, hits = patch_empty_list_text(old_text, serialized_value)
+        save(path, old_text, new_text)
+        if hits:
+            getter_name, status = hits[0]
+            reports.append(
+                PatchReport(
+                    target=target_name,
+                    status=status,
+                    path=rel(path),
+                    detail=f"{getter_name}() -> empty ArrayList",
+                )
+            )
+        else:
+            note_problem(target_name, "missing", rel(path), f"List getter for SerializedName {serialized_value} not found")
+
+    # 3. Telemetry: NetworkEndpoints URLs -> blocked https://127.0.0.1:9/...
+    if len(index.telemetry) > 1:
+        note_problem(
+            "telemetry",
+            "ambiguous",
+            "",
+            "multiple classes contain NetworkEndpoints(strmLog=: " + ", ".join(rel(path) for path in index.telemetry),
+        )
+    elif not index.telemetry:
+        note_problem("telemetry", "missing", "", f"no smali class contains {TELEMETRY_MARKER}")
+    else:
+        path = index.telemetry[0]
+        old_text = _read_smali(path)
+        new_text, rewritten, already_blocked = patch_telemetry_text(old_text)
+        save(path, old_text, new_text)
+        if rewritten:
+            reports.append(
+                PatchReport(
+                    target="telemetry",
+                    status="patched",
+                    path=rel(path),
+                    detail=f"rewrote {len(rewritten)} URL(s) to https://{BLOCKED_ENDPOINT_HOST}/...",
+                )
+            )
+        elif already_blocked:
+            reports.append(
+                PatchReport(
+                    target="telemetry",
+                    status="already",
+                    path=rel(path),
+                    detail=f"{already_blocked} URL(s) already blocked",
+                )
+            )
+        else:
+            note_problem("telemetry", "missing", rel(path), "no http(s) const-string URLs found in NetworkEndpoints class")
+
+    # 4. Forced LOSSLESS: enum->quality mappers always return the LOSSLESS tier.
+    if not skip_quality_patches:
+        quality_matches = find_quality_enums(index.quality_enums)
+        if not quality_matches:
+            note_problem("quality", "missing", "", "no audio quality enum with high_quality/balanced/efficient/auto/LOSSLESS found")
+        elif len(quality_matches) > 1:
+            note_problem(
+                "quality",
+                "ambiguous",
+                "",
+                "multiple audio quality enums found: " + ", ".join(rel(path) for path, _ in quality_matches),
+            )
+        else:
+            enum_path, quality_info = quality_matches[0]
+            descriptors = {quality_info.descriptor: quality_info}
+            descriptor_bytes = quality_info.descriptor.encode("utf-8")
+            candidate_paths = sorted(set(index.ordinal_methods) | set(index.marker_files))
+            mapper_count = 0
+            for path in candidate_paths:
+                data = path.read_bytes()
+                if descriptor_bytes not in data:
+                    continue
+                old_text = data.decode("utf-8")
+                new_text, hits = patch_quality_text(old_text, descriptors)
+                if not hits:
+                    continue
+                save(path, old_text, new_text)
+                for _, method_name, status in hits:
+                    mapper_count += 1
+                    reports.append(
+                        PatchReport(
+                            target="quality",
+                            status=status,
+                            path=rel(path),
+                            detail=(
+                                f"{method_name}() -> LOSSLESS "
+                                f"({quality_info.descriptor}->{quality_info.lossless_field})"
+                            ),
+                        )
+                    )
+            if mapper_count == 0:
+                note_problem(
+                    "quality",
+                    "missing",
+                    rel(enum_path),
+                    f"no enum->{quality_info.descriptor} mapper methods found",
+                )
+
+    problems = [report for report in reports if report.status in ("missing", "ambiguous")]
+    if strict_targets and problems:
+        details = "; ".join(
+            f"[{report.target}] {report.detail}" + (f" ({report.path})" if report.path else "")
+            for report in problems
+        )
+        raise FileNotFoundError(f"Signature patch target(s) not found: {details}")
+    return reports
 
 
 def check_apk_artifact(apk_path: Path) -> tuple[list[str], list[str]]:
@@ -233,17 +833,17 @@ def check_apk_artifact(apk_path: Path) -> tuple[list[str], list[str]]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Prepare and verify Mobile APK build workspace.")
     parser.add_argument("--src-dir", type=Path, help="Decoded apktool source directory")
-    parser.add_argument("--patches-dir", type=Path, help="Directory with overlay smali patches")
+    parser.add_argument("--patches-dir", type=Path, help="Optional directory with overlay smali patches")
     parser.add_argument("--min-sdk", type=int, default=None, help="Set minSdkVersion in apktool.yml")
     parser.add_argument(
         "--skip-quality-patches",
         action="store_true",
-        help="Skip forced LOSSLESS quality mapper patches (x7o/z7o)",
+        help="Skip forced LOSSLESS quality mapper patches",
     )
     parser.add_argument(
         "--strict-targets",
         action="store_true",
-        help="Fail if a patch file does not already exist in the decoded APK",
+        help="Fail if a signature patch target or overlay file is missing in the decoded APK",
     )
     parser.add_argument("--verify-patches-only", action="store_true", help="Only validate .smali files in --patches-dir")
     parser.add_argument("--check-apk", type=Path, help="Verify packaging invariants of a built APK")
@@ -279,6 +879,33 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: --src-dir is required unless --verify-patches-only or --check-apk is used", file=sys.stderr)
         return 2
 
+    try:
+        signature_reports = apply_signature_patches(
+            args.src_dir,
+            skip_quality_patches=args.skip_quality_patches,
+            strict_targets=args.strict_targets,
+            dry_run=args.dry_run,
+        )
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    for report in signature_reports:
+        location = f" {report.path}" if report.path else ""
+        if report.status in ("patched", "already"):
+            print(f"{report.status.upper()}: [{report.target}]{location}: {report.detail}")
+        else:
+            print(f"WARN: [{report.target}] {report.status}{location}: {report.detail}", file=sys.stderr)
+
+    if any(report.status == "ambiguous" for report in signature_reports):
+        print("ERROR: ambiguous signature match; refusing to patch", file=sys.stderr)
+        return 1
+
+    patched = sum(1 for report in signature_reports if report.status == "patched")
+    already = sum(1 for report in signature_reports if report.status == "already")
+    missing = sum(1 for report in signature_reports if report.status == "missing")
+    print(f"Signature patches: {patched} patched, {already} already applied, {missing} missing.")
+
     if args.patches_dir:
         patch_errors = validate_patches_dir(args.patches_dir)
         if patch_errors:
@@ -286,16 +913,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: {err}", file=sys.stderr)
             return 1
 
-        copied, warnings = apply_overlay_patches(
-            args.patches_dir,
-            args.src_dir,
-            skip_quality_patches=args.skip_quality_patches,
-            strict_targets=args.strict_targets,
-            dry_run=args.dry_run,
-        )
+        try:
+            copied, warnings = apply_overlay_patches(
+                args.patches_dir,
+                args.src_dir,
+                skip_quality_patches=args.skip_quality_patches,
+                strict_targets=args.strict_targets,
+                dry_run=args.dry_run,
+            )
+        except FileNotFoundError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         for warn in warnings:
             print(f"WARN: {warn}", file=sys.stderr)
-        print(f"Applied {len(copied)} patch file(s).")
+        print(f"Applied {len(copied)} overlay patch file(s).")
 
     manifest_changes = sanitize_manifest_splits(args.src_dir, dry_run=args.dry_run)
     for change in manifest_changes:

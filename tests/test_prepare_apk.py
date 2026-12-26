@@ -14,7 +14,283 @@ prepare_apk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare_apk)
 
 
+ACCOUNT_SMALI = """\
+.class public final Lmd;
+.super Ljava/lang/Object;
+.source "SourceFile"
+
+# instance fields
+.field private final h:Ljava/lang/Boolean;
+    .annotation runtime Lcom/google/gson/annotations/SerializedName;
+        value = "isChild"
+    .end annotation
+.end field
+
+.field private final i:Ljava/lang/Boolean;
+    .annotation runtime Lcom/google/gson/annotations/SerializedName;
+        value = "hasPlus"
+    .end annotation
+.end field
+
+.field private final j:Ljava/lang/Boolean;
+    .annotation runtime Lcom/google/gson/annotations/SerializedName;
+        value = "hasMusicSubscription"
+    .end annotation
+.end field
+
+
+# virtual methods
+.method public final d()Ljava/lang/Boolean;
+    .locals 0
+
+    .line 1
+    iget-object p0, p0, Lmd;->j:Ljava/lang/Boolean;
+
+    .line 2
+    return-object p0
+.end method
+
+.method public final e()Ljava/lang/Boolean;
+    .locals 0
+
+    .line 1
+    iget-object p0, p0, Lmd;->i:Ljava/lang/Boolean;
+
+    .line 2
+    return-object p0
+.end method
+
+.method public final j()Ljava/lang/Boolean;
+    .locals 0
+
+    .line 1
+    iget-object p0, p0, Lmd;->h:Ljava/lang/Boolean;
+
+    .line 2
+    return-object p0
+.end method
+"""
+
+
+def list_dto_smali(class_name, serialized_value, metadata_group, getter_name="a"):
+    return "\n".join(
+        [
+            f".class public final L{class_name};",
+            ".super Ljava/lang/Object;",
+            '.source "SourceFile"',
+            "",
+            "# annotations",
+            ".annotation runtime Lkotlin/Metadata;",
+            "    d1 = {",
+            '        "\\u0000"',
+            "    }",
+            "    d2 = {",
+            f'        "L{class_name};",',
+            f'        "{serialized_value}",',
+            f'        "{metadata_group}"',
+            "    }",
+            ".end annotation",
+            "",
+            "# instance fields",
+            ".field private final a:Ljava/util/List;",
+            "    .annotation runtime Lcom/google/gson/annotations/SerializedName;",
+            f'        value = "{serialized_value}"',
+            "    .end annotation",
+            ".end field",
+            "",
+            "# virtual methods",
+            f".method public final {getter_name}()Ljava/util/List;",
+            "    .locals 0",
+            "",
+            "    .line 1",
+            f"    iget-object p0, p0, L{class_name};->a:Ljava/util/List;",
+            "",
+            "    .line 2",
+            "    return-object p0",
+            ".end method",
+            "",
+        ]
+    )
+
+
+TELEMETRY_SMALI = """\
+.class public final Lf0p;
+.super Ljava/lang/Object;
+.source "SourceFile"
+
+# direct methods
+.method static constructor <clinit>()V
+    .locals 2
+
+    const-string v0, "https://logovo.strm.yandex.ru/log"
+
+    const-string v1, "https://logovo.strm.yandex.ru/perf"
+
+    const-string v2, "https://log.strm.yandex.ru/perf"
+
+    const-string v3, "https://frontend.vh.yandex.ru/uaas/android_player"
+.end method
+
+.method public final toString()Ljava/lang/String;
+    .locals 1
+
+    const-string v0, "NetworkEndpoints(strmLog="
+
+    return-object v0
+.end method
+"""
+
+
+QUALITY_ENUM_SMALI = """\
+.class public final enum Ld7f;
+.super Ljava/lang/Enum;
+.source "SourceFile"
+
+# static fields
+.field public static final enum b:Ld7f;
+.field public static final enum c:Ld7f;
+.field public static final enum d:Ld7f;
+.field public static final enum e:Ld7f;
+
+# instance fields
+.field public final a:Ljava/lang/String;
+
+# direct methods
+.method static constructor <clinit>()V
+    .locals 7
+
+    new-instance v0, Ld7f;
+
+    const/4 v1, 0x0
+
+    const-string v2, "high_quality"
+
+    const-string v3, "LOSSLESS"
+
+    invoke-direct {v0, v3, v1, v2}, Ld7f;-><init>(Ljava/lang/String;ILjava/lang/String;)V
+
+    sput-object v0, Ld7f;->b:Ld7f;
+
+    new-instance v1, Ld7f;
+
+    const/4 v2, 0x1
+
+    const-string v3, "balanced"
+
+    const-string v4, "NORMAL"
+
+    invoke-direct {v1, v4, v2, v3}, Ld7f;-><init>(Ljava/lang/String;ILjava/lang/String;)V
+
+    sput-object v1, Ld7f;->c:Ld7f;
+
+    new-instance v2, Ld7f;
+
+    const/4 v3, 0x2
+
+    const-string v4, "efficient"
+
+    const-string v5, "LOW"
+
+    invoke-direct {v2, v5, v3, v4}, Ld7f;-><init>(Ljava/lang/String;ILjava/lang/String;)V
+
+    sput-object v2, Ld7f;->d:Ld7f;
+
+    new-instance v3, Ld7f;
+
+    const/4 v4, 0x3
+
+    const-string v5, "auto"
+
+    const-string v6, "AUTO"
+
+    invoke-direct {v3, v6, v4, v5}, Ld7f;-><init>(Ljava/lang/String;ILjava/lang/String;)V
+
+    sput-object v3, Ld7f;->e:Ld7f;
+
+    return-void
+.end method
+
+.method public static valueOf(Ljava/lang/String;)Ld7f;
+    .locals 1
+
+    const-class v0, Ld7f;
+
+    invoke-static {v0, p0}, Ljava/lang/Enum;->valueOf(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;
+
+    move-result-object p0
+
+    check-cast p0, Ld7f;
+
+    return-object p0
+.end method
+"""
+
+
+def mapper_smali(class_name, enum_name):
+    return "\n".join(
+        [
+            f".class public final L{class_name};",
+            ".super Ljava/lang/Object;",
+            '.source "SourceFile"',
+            "",
+            "# direct methods",
+            f".method public static a(L{enum_name};)Ld7f;",
+            "    .locals 1",
+            "",
+            "    invoke-virtual {p0}, Ljava/lang/Enum;->ordinal()I",
+            "",
+            "    move-result p0",
+            "",
+            "    if-eqz p0, :cond_0",
+            "",
+            "    sget-object p0, Ld7f;->e:Ld7f;",
+            "",
+            "    return-object p0",
+            "",
+            "    :cond_0",
+            "    sget-object p0, Ld7f;->c:Ld7f;",
+            "",
+            "    return-object p0",
+            ".end method",
+            "",
+        ]
+    )
+
+
+DECOY_QUALITY_ENUM_SMALI = """\
+.class public final enum Lm3f;
+.super Ljava/lang/Enum;
+.source "SourceFile"
+
+# direct methods
+.method static constructor <clinit>()V
+    .locals 1
+
+    const-string v0, "high_quality_on"
+
+    const-string v1, "high_quality_off"
+.end method
+"""
+
+
 class TestPrepareApk(unittest.TestCase):
+    def _write(self, root: Path, rel: str, content: str) -> Path:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+        return path
+
+    def _build_sample_tree(self, root: Path) -> None:
+        self._write(root, "smali_classes2/md.smali", ACCOUNT_SMALI)
+        self._write(root, "smali_classes3/d7f.smali", QUALITY_ENUM_SMALI)
+        self._write(root, "smali_classes3/m3f.smali", DECOY_QUALITY_ENUM_SMALI)
+        self._write(root, "smali_classes3/xsw.smali", mapper_smali("xsw", "hb50"))
+        self._write(root, "smali_classes4/zsw.smali", mapper_smali("zsw", "usw"))
+        self._write(root, "smali_classes4/gfd.smali", list_dto_smali("gfd", "donations", "skeleton-blocks"))
+        self._write(root, "smali_classes4/huf.smali", list_dto_smali("huf", "promotions", "skeleton-blocks"))
+        self._write(root, "smali_classes2/g20.smali", list_dto_smali("g20", "donations", "shared-model-parsers"))
+        self._write(root, "smali_classes6/f0p.smali", TELEMETRY_SMALI)
+
     def test_update_min_sdk_quoted_and_unquoted(self):
         with tempfile.TemporaryDirectory() as tmp:
             yml = Path(tmp) / "apktool.yml"
@@ -93,6 +369,144 @@ class TestPrepareApk(unittest.TestCase):
             self.assertTrue(any("x7o.smali" in w for w in warnings))
             self.assertFalse((src / "README.md").exists())
             self.assertFalse((src / "smali_classes4" / "x7o.smali").exists())
+
+    def test_signature_patches_plus_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._write(src, "smali_classes2/md.smali", ACCOUNT_SMALI)
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            plus_reports = [r for r in reports if r.target == "plus-flags"]
+            self.assertEqual(len(plus_reports), 2)
+            self.assertTrue(all(r.status == "patched" for r in plus_reports))
+
+            patched = (src / "smali_classes2/md.smali").read_text(encoding="utf-8")
+            d_method = patched.split(".method public final d()Ljava/lang/Boolean;")[1].split(".end method")[0]
+            e_method = patched.split(".method public final e()Ljava/lang/Boolean;")[1].split(".end method")[0]
+            j_method = patched.split(".method public final j()Ljava/lang/Boolean;")[1].split(".end method")[0]
+            self.assertIn("sget-object p0, Ljava/lang/Boolean;->TRUE:Ljava/lang/Boolean;", d_method)
+            self.assertIn("sget-object p0, Ljava/lang/Boolean;->TRUE:Ljava/lang/Boolean;", e_method)
+            self.assertNotIn("iget-object", d_method)
+            self.assertIn("iget-object p0, p0, Lmd;->h:Ljava/lang/Boolean;", j_method)
+            self.assertEqual(prepare_apk.validate_smali_file(src / "smali_classes2" / "md.smali"), [])
+
+            # Idempotent second run
+            before = (src / "smali_classes2/md.smali").read_bytes()
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            plus_reports2 = [r for r in reports2 if r.target == "plus-flags"]
+            self.assertTrue(all(r.status == "already" for r in plus_reports2))
+            self.assertEqual(before, (src / "smali_classes2/md.smali").read_bytes())
+
+    def test_signature_patches_empty_donation_and_promotion_lists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._build_sample_tree(src)
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            by_target = {r.target: r for r in reports if r.status in ("patched", "already")}
+            self.assertEqual(by_target["donations"].path, "smali_classes4/gfd.smali")
+            self.assertEqual(by_target["promotions"].path, "smali_classes4/huf.smali")
+
+            for rel in ("smali_classes4/gfd.smali", "smali_classes4/huf.smali"):
+                text = (src / rel).read_text(encoding="utf-8")
+                self.assertIn("new-instance v0, Ljava/util/ArrayList;", text)
+                self.assertIn("invoke-direct {v0}, Ljava/util/ArrayList;-><init>()V", text)
+                self.assertNotIn("iget-object p0, p0", text)
+                self.assertEqual(prepare_apk.validate_smali_file(src / rel), [])
+
+            # Decoy DTO without skeleton-blocks metadata must stay untouched.
+            decoy = (src / "smali_classes2/g20.smali").read_text(encoding="utf-8")
+            self.assertIn("iget-object p0, p0, Lg20;->a:Ljava/util/List;", decoy)
+
+            first_bytes = {
+                rel: (src / rel).read_bytes() for rel in ("smali_classes4/gfd.smali", "smali_classes4/huf.smali")
+            }
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            self.assertTrue(all(r.status == "already" for r in reports2 if r.target in ("donations", "promotions")))
+            for rel, before in first_bytes.items():
+                self.assertEqual(before, (src / rel).read_bytes())
+
+    def test_signature_patches_telemetry_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._write(src, "smali_classes6/f0p.smali", TELEMETRY_SMALI)
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            telemetry = [r for r in reports if r.target == "telemetry"]
+            self.assertEqual(len(telemetry), 1)
+            self.assertEqual(telemetry[0].status, "patched")
+
+            text = (src / "smali_classes6/f0p.smali").read_text(encoding="utf-8")
+            self.assertIn('const-string v0, "https://127.0.0.1:9/log"', text)
+            self.assertIn('const-string v1, "https://127.0.0.1:9/perf"', text)
+            self.assertIn('const-string v3, "https://127.0.0.1:9/uaas/android_player"', text)
+            self.assertNotIn("strm.yandex.ru", text)
+            self.assertNotIn("frontend.vh.yandex.ru", text)
+            self.assertEqual(prepare_apk.validate_smali_file(src / "smali_classes6" / "f0p.smali"), [])
+
+            before = (src / "smali_classes6/f0p.smali").read_bytes()
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            telemetry2 = [r for r in reports2 if r.target == "telemetry"]
+            self.assertEqual(telemetry2[0].status, "already")
+            self.assertEqual(before, (src / "smali_classes6/f0p.smali").read_bytes())
+
+    def test_signature_patches_quality_mappers_and_skip_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._build_sample_tree(src)
+
+            # With --skip-quality-patches the mappers must stay untouched.
+            skipped = prepare_apk.apply_signature_patches(src, skip_quality_patches=True, strict_targets=False)
+            self.assertFalse([r for r in skipped if r.target == "quality"])
+            self.assertIn("Ljava/lang/Enum;->ordinal()I", (src / "smali_classes3/xsw.smali").read_text(encoding="utf-8"))
+
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            quality = [r for r in reports if r.target == "quality"]
+            self.assertEqual({r.status for r in quality}, {"patched"})
+            self.assertEqual({r.path for r in quality}, {"smali_classes3/xsw.smali", "smali_classes4/zsw.smali"})
+
+            for rel in ("smali_classes3/xsw.smali", "smali_classes4/zsw.smali"):
+                text = (src / rel).read_text(encoding="utf-8")
+                self.assertIn("sget-object v0, Ld7f;->b:Ld7f;", text)
+                self.assertNotIn("ordinal()I", text)
+                self.assertEqual(prepare_apk.validate_smali_file(src / rel), [])
+
+            # Enum's own valueOf and decoy enum must stay untouched.
+            self.assertIn("Enum;->valueOf", (src / "smali_classes3/d7f.smali").read_text(encoding="utf-8"))
+            self.assertNotIn("ymmod:lossless", (src / "smali_classes3/d7f.smali").read_text(encoding="utf-8"))
+            self.assertNotIn("ymmod", (src / "smali_classes3/m3f.smali").read_text(encoding="utf-8"))
+
+            first_bytes = {
+                rel: (src / rel).read_bytes() for rel in ("smali_classes3/xsw.smali", "smali_classes4/zsw.smali")
+            }
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            quality2 = [r for r in reports2 if r.target == "quality"]
+            self.assertEqual({r.status for r in quality2}, {"already"})
+            for rel, before in first_bytes.items():
+                self.assertEqual(before, (src / rel).read_bytes())
+
+    def test_signature_patches_strict_and_missing_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            self._write(src, "smali_classes2/md.smali", ACCOUNT_SMALI)
+
+            with self.assertRaises(FileNotFoundError):
+                prepare_apk.apply_signature_patches(src, strict_targets=True)
+
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            missing_targets = {r.target for r in reports if r.status == "missing"}
+            self.assertTrue({"donations", "promotions", "telemetry", "quality"}.issubset(missing_targets))
+
+    def test_signature_patches_reports_ambiguous_candidates_without_patching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._write(src, "smali_classes4/gfd.smali", list_dto_smali("gfd", "donations", "skeleton-blocks"))
+            self._write(src, "smali_classes4/gfx.smali", list_dto_smali("gfx", "donations", "skeleton-blocks"))
+            before = (src / "smali_classes4/gfd.smali").read_bytes()
+
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            donations = [r for r in reports if r.target == "donations"]
+            self.assertEqual(len(donations), 1)
+            self.assertEqual(donations[0].status, "ambiguous")
+            self.assertEqual(before, (src / "smali_classes4/gfd.smali").read_bytes())
 
     def test_check_apk_artifact_detects_compressed_arsc(self):
         with tempfile.TemporaryDirectory() as tmp:

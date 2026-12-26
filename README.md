@@ -1,6 +1,6 @@
 # Яндекс Музыка (Android) — мобильная ветка
 
-Сборочный пайплайн и патчи для Android-версии Яндекс Музыки (база **2026.09.4**).
+Сборочный пайплайн и патчи для Android-версии Яндекс Музыки (база **2026.12.3**).
 
 ![cover](yaicon.png)
 
@@ -11,9 +11,10 @@
 
 | Версия Android | API | Статус | Примечания |
 |---|---|---|---|
-| **Android 12L–14** | 32–34 | Основной диапазон | Соответствует исходному `minSdkVersion: 32` базового APK |
+| **Android 12L–14** | 32–34 | Основной диапазон | Исходный `minSdkVersion` базового APK 2026.12.3 — 24 |
 | **Android 15** | 35 | Поддерживается | При наличии Android SDK `build-tools >= 35.0.0` применяется `zipalign -P 16` (16 KB page alignment) |
 | **Android 8.0–11** | 26–31 | Экспериментально | Доступно при `MIN_SDK=26` (по умолчанию), но возможны `NoSuchMethodError` / `NoClassDefFoundError` на вызовах API 27–32 |
+| **Android 7.0–7.1** | 24–25 | Только без `MIN_SDK` | Доступно при `MIN_SDK=24` или пустом значении |
 
 ## Требования
 
@@ -53,13 +54,15 @@ $env:KEYSTORE = "C:\path\to\ymmod.jks"
 | `KS_ALIAS` / `-KsAlias` | `ymmod` | Алиас ключа подписи |
 | `KS_PASS` | запрос вручную | Пароль хранилища ключей |
 | `KS_KEY_PASS` | `= KS_PASS` | Отдельный пароль приватного ключа |
-| `MIN_SDK` / `-MinSdk` | `26` | Значение `minSdkVersion` в `apktool.yml` (пустое значение оставляет исходный `32`) |
-| `SKIP_QUALITY_PATCHES=1` / `-SkipQualityPatches` | `0` | Пропустить патчи принудительного `LOSSLESS` (`x7o`/`z7o`), если сервер не отдаёт FLAC |
+| `MIN_SDK` / `-MinSdk` | `26` | Значение `minSdkVersion` в `apktool.yml` (пустое значение оставляет исходный `24`) |
+| `SKIP_QUALITY_PATCHES=1` / `-SkipQualityPatches` | `0` | Пропустить патчи принудительного `LOSSLESS` (мапперы качества), если сервер не отдаёт FLAC |
 | `STRICT_TARGETS=1` / `-StrictTargets` | `0` | Прервать сборку, если целевой `.smali` не найден в декодированном APK |
 | `JAVA_HEAP` / `-JavaHeap` | `4g` | Лимит памяти JVM (`-Xmx`) |
 | `KEEP_WORK=1` / `-KeepWork` | `0` | Не удалять временную директорию после сборки (для отладки) |
 
 ## Что исправлено для стабильности и установки
+
+- **Патчи по сигнатурам (`scripts/prepare-apk.py`)**: цели находятся по содержимому smali во всех `smali*`-каталогах и патчатся на месте (идемпотентно) — Plus-флаги `hasPlus`/`hasMusicSubscription`, пустые списки `donations`/`promotions` (skeleton-blocks), блокировка телеметрии `NetworkEndpoints` на `https://127.0.0.1:9/...`, принудительный `LOSSLESS` в мапперах качества. `--strict-targets` прерывает сборку, если цель не найдена; старые оверлеи из `patches/` для 2026.09.4 удалены.
 
 - **Очистка метаданных сплитов (`scripts/prepare-apk.py`)**: после merge сплитов удаляются остаточные `android:isSplitRequired`, `requiredSplitTypes`, `splitTypes`, `com.android.vending.splits*`, `com.android.vending.derived.apk.id` и `res/xml/splits0.xml` (устраняет `INSTALL_FAILED_MISSING_SPLIT`).
 - **Безопасная правка `apktool.yml`**: корректно обновляется `minSdkVersion` как в кавычках (`'32'`), так и без них, на всех ОС (без поломки BSD `sed` на macOS и без повреждения YAML).

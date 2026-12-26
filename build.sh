@@ -25,7 +25,7 @@ Environment variables:
   KS_PASS              Keystore password (prompted interactively if unset)
   KS_KEY_PASS          Private key password (default: value of KS_PASS)
   MIN_SDK              Target minSdkVersion in apktool.yml (default: 26; set empty to keep original)
-  SKIP_QUALITY_PATCHES Set to 1 to skip forced LOSSLESS patches (x7o/z7o)
+  SKIP_QUALITY_PATCHES Set to 1 to skip forced LOSSLESS quality mapper patches
   STRICT_TARGETS       Set to 1 to fail if a patch target is missing in decoded APK
   JAVA_HEAP            JVM max heap size (default: 4g)
   JAVA_OPTS            Extra JVM options

@@ -347,6 +347,80 @@ PASSPORT_SIGNATURE_SMALI = """\
 """
 
 
+LISTENING_PROMO_SMALI = """\
+.class public final Lnly;
+.super Ljava/lang/Object;
+.source "SourceFile"
+
+# direct methods
+.method public static h()Lj5l;
+    .locals 14
+
+    .line 1
+    const-string v1, "url"
+
+    .line 2
+    const-string v3, "promoTitle"
+
+    .line 3
+    const-string v4, "intervalDays"
+
+    .line 4
+    const-string v5, "thresholdSec"
+
+    .line 5
+    const-string v7, "subtitle"
+
+    .line 6
+    const-string v8, "imageUrl"
+
+    .line 7
+    new-instance v9, Lj5l;
+
+    .line 8
+    invoke-direct {v9}, Lj5l;-><init>()V
+
+    .line 9
+    return-object v9
+.end method
+
+.method public final i()Lj5l;
+    .locals 1
+
+    .line 1
+    const-string v0, "promoTitle"
+
+    .line 2
+    const-string v1, "intervalDays"
+
+    .line 3
+    const-string v2, "thresholdSec"
+
+    .line 4
+    const-string v3, "subtitle"
+
+    .line 5
+    const-string v4, "imageUrl"
+
+    .line 6
+    sget-object v0, Lj5l;->a:Lj5l;
+
+    .line 7
+    return-object v0
+.end method
+
+.method public static j()Ljava/lang/String;
+    .locals 1
+
+    .line 1
+    const-string v0, "promoTitle"
+
+    .line 2
+    return-object v0
+.end method
+"""
+
+
 class TestPrepareApk(unittest.TestCase):
     def _write(self, root: Path, rel: str, content: str) -> Path:
         path = root / rel
@@ -587,6 +661,91 @@ class TestPrepareApk(unittest.TestCase):
             self.assertEqual(len(passport2), 1)
             self.assertEqual(passport2[0].status, "already")
             self.assertEqual(before, (src / "smali" / "f03.smali").read_bytes())
+
+    def test_signature_patches_listening_promo_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            self._write(src, "smali/nly.smali", LISTENING_PROMO_SMALI)
+
+            reports = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            promo = [r for r in reports if r.target == "listening-promo"]
+            self.assertEqual(len(promo), 1)
+            self.assertEqual(promo[0].status, "patched")
+            self.assertEqual(promo[0].path, "smali/nly.smali")
+
+            text = (src / "smali/nly.smali").read_text(encoding="utf-8")
+            h_method = text.split(".method public static h()Lj5l;")[1].split(".end method")[0]
+            self.assertIn("# ymmod:listening-promo", h_method)
+            self.assertIn("const/4 v0, 0x0", h_method)
+            self.assertIn("return-object v0", h_method)
+            self.assertNotIn("promoTitle", h_method)
+            # Both non-matching methods must stay untouched.
+            i_method = text.split(".method public final i()Lj5l;")[1].split(".end method")[0]
+            j_method = text.split(".method public static j()Ljava/lang/String;")[1].split(".end method")[0]
+            self.assertIn("Lj5l;->a:Lj5l;", i_method)
+            self.assertNotIn("ymmod:listening-promo", i_method)
+            self.assertIn('"promoTitle"', j_method)
+            self.assertNotIn("ymmod:listening-promo", j_method)
+            self.assertEqual(prepare_apk.validate_smali_file(src / "smali" / "nly.smali"), [])
+
+            before = (src / "smali" / "nly.smali").read_bytes()
+            reports2 = prepare_apk.apply_signature_patches(src, strict_targets=False)
+            promo2 = [r for r in reports2 if r.target == "listening-promo"]
+            self.assertEqual(len(promo2), 1)
+            self.assertEqual(promo2[0].status, "already")
+            self.assertEqual(before, (src / "smali" / "nly.smali").read_bytes())
+
+    def test_patch_passport_account_type_resource(self):
+        original_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\r\n'
+            "<resources>\r\n"
+            '    <string name="passport_account_type">com.yandex.passport</string>\r\n'
+            '    <string name="keep_me">com.yandex.passport</string>\r\n'
+            "</resources>\r\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            strings_xml = src / "res" / "values" / "strings.xml"
+            strings_xml.parent.mkdir(parents=True)
+            strings_xml.write_bytes(original_xml.encode("utf-8"))
+
+            report = prepare_apk.patch_passport_account_type(src)
+            self.assertEqual(report.target, "passport-account-type")
+            self.assertEqual(report.status, "patched")
+            self.assertEqual(report.path, "res/values/strings.xml")
+
+            patched_bytes = strings_xml.read_bytes()
+            patched = patched_bytes.decode("utf-8")
+            self.assertIn(
+                '<string name="passport_account_type">com.yandex.passport.sso</string>', patched
+            )
+            self.assertIn('<string name="keep_me">com.yandex.passport</string>', patched)
+            self.assertIn(b"\r\n", patched_bytes)
+            self.assertEqual(patched_bytes.count(b"\r\n"), original_xml.count("\r\n"))
+
+            report2 = prepare_apk.patch_passport_account_type(src)
+            self.assertEqual(report2.status, "already")
+            self.assertEqual(patched_bytes, strings_xml.read_bytes())
+
+    def test_patch_passport_account_type_missing_and_ambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            strings_xml = src / "res" / "values" / "strings.xml"
+            strings_xml.parent.mkdir(parents=True)
+
+            missing = prepare_apk.patch_passport_account_type(src)
+            self.assertEqual(missing.status, "missing")
+
+            strings_xml.write_text(
+                '<resources>\n'
+                '  <string name="passport_account_type">com.yandex.passport</string>\n'
+                '  <string name="passport_account_type">com.yandex.passport</string>\n'
+                "</resources>\n",
+                encoding="utf-8",
+            )
+            ambiguous = prepare_apk.patch_passport_account_type(src)
+            self.assertEqual(ambiguous.status, "ambiguous")
+            self.assertIn("com.yandex.passport<", strings_xml.read_text(encoding="utf-8"))
 
     def test_signature_patches_strict_and_missing_targets(self):
         with tempfile.TemporaryDirectory() as tmp:

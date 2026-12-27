@@ -50,6 +50,17 @@ PASSPORT_SIGNATURE_ERROR = "Internal error, application signature mismatch"
 PASSPORT_SIGNATURE_MARKER = "# ymmod:passport-signature"
 CONFLICTING_PERMISSION_PREFIXES = ("com.yandex.permission.",)
 
+LISTENING_PROMO_RETURN = "Lj5l;"
+LISTENING_PROMO_KEYS = ("promoTitle", "intervalDays", "thresholdSec", "subtitle", "imageUrl")
+LISTENING_PROMO_MARKER = "# ymmod:listening-promo"
+PASSPORT_ACCOUNT_TYPE_NAME = "passport_account_type"
+PASSPORT_ACCOUNT_TYPE_ORIGINAL = "com.yandex.passport"
+PASSPORT_ACCOUNT_TYPE_PATCHED = "com.yandex.passport.sso"
+PASSPORT_ACCOUNT_TYPE_STRINGS_PATH = "res/values/strings.xml"
+PASSPORT_ACCOUNT_TYPE_RE = re.compile(
+    r'(<string\s+name="' + PASSPORT_ACCOUNT_TYPE_NAME + r'"[^>]*>)([^<]*)(</string>)'
+)
+
 SERIALIZED_VALUE_RE = re.compile(r'^\s*value\s*=\s*"([^"]*)"\s*$')
 FIELD_NAME_RE = re.compile(r"\s([A-Za-z0-9_$]+):(\S+)\s*$")
 METHOD_SIG_RE = re.compile(r"^\.method\s+(?P<flags>[^(]*?)\s*(?P<name>[^\s(]+)(?P<sig>\([^)]*\)\S+)\s*$")
@@ -87,6 +98,7 @@ class SmaliIndex:
     quality_enums: list[Path] = field(default_factory=list)
     ordinal_methods: list[Path] = field(default_factory=list)
     passport_signature: list[Path] = field(default_factory=list)
+    listening_promo: list[Path] = field(default_factory=list)
     marker_files: list[Path] = field(default_factory=list)
 
 
@@ -371,6 +383,10 @@ def scan_smali_tree(src_dir: Path) -> SmaliIndex:
             index.ordinal_methods.append(path)
         if PASSPORT_SIGNATURE_ERROR.encode("utf-8") in data:
             index.passport_signature.append(path)
+        if LISTENING_PROMO_MARKER.encode("utf-8") in data or all(
+            f'"{key}"'.encode("utf-8") in data for key in LISTENING_PROMO_KEYS
+        ):
+            index.listening_promo.append(path)
         if b"# ymmod:" in data:
             index.marker_files.append(path)
     return index
@@ -600,6 +616,112 @@ def patch_passport_signature_text(text: str) -> tuple[str, list[tuple[str, str]]
     for method, new_body in sorted(replacements, key=lambda item: item[0].start, reverse=True):
         lines = _replace_method(lines, method, new_body)
     return _join_smali(lines, trailing), hits
+
+
+def patch_listening_promo_text(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Force the ListeningPromo remote-config parser to return null.
+
+    The parser is the single producer of Lj5l promo configs; returning null makes
+    h5l.a() report "disabled" and skips the promo audio/toast lifecycle.
+    Returns (new_text, hits) where hit = (method_name, status).
+    """
+    lines, trailing = _split_smali(text)
+    hits: list[tuple[str, str]] = []
+    replacements: list[tuple[MethodSpan, list[str], str]] = []
+
+    for method in reversed(_parse_methods(lines)):
+        if method.ret != LISTENING_PROMO_RETURN or method.params != "":
+            continue
+        if " static " not in f" {method.flags} ":
+            continue
+        body = lines[method.start + 1 : method.end]
+        body_text = "\n".join(body)
+
+        if LISTENING_PROMO_MARKER in body_text and "return-object" in body_text:
+            hits.append((method.name, "already"))
+            continue
+        if not all(f'"{key}"' in body_text for key in LISTENING_PROMO_KEYS):
+            continue
+
+        new_body = [
+            "    .locals 1",
+            "",
+            f"    {LISTENING_PROMO_MARKER}",
+            "    const/4 v0, 0x0",
+            "",
+            "    return-object v0",
+        ]
+        replacements.append((method, new_body, method.name))
+
+    for method, new_body, name in sorted(replacements, key=lambda item: item[0].start, reverse=True):
+        lines = _replace_method(lines, method, new_body)
+        hits.append((name, "patched"))
+
+    if not replacements:
+        return text, hits
+    return _join_smali(lines, trailing), hits
+
+
+def patch_passport_account_type(src_dir: Path, dry_run: bool = False) -> PatchReport:
+    """Switch passport_account_type from com.yandex.passport to com.yandex.passport.sso.
+
+    The mod cannot own shared accounts of the installed Yandex app, so it registers
+    a distinct passport account type. Byte-level read/write preserves the original
+    XML line endings and encoding.
+    """
+    rel_path = PASSPORT_ACCOUNT_TYPE_STRINGS_PATH
+    path = src_dir / rel_path
+    if not path.is_file():
+        return PatchReport(
+            target="passport-account-type",
+            status="missing",
+            path="",
+            detail=f"{rel_path} not found",
+        )
+
+    text = path.read_bytes().decode("utf-8")
+    matches = list(PASSPORT_ACCOUNT_TYPE_RE.finditer(text))
+    if len(matches) > 1:
+        return PatchReport(
+            target="passport-account-type",
+            status="ambiguous",
+            path=rel_path,
+            detail=f"{len(matches)} {PASSPORT_ACCOUNT_TYPE_NAME} entries found",
+        )
+    if not matches:
+        return PatchReport(
+            target="passport-account-type",
+            status="missing",
+            path=rel_path,
+            detail=f"{PASSPORT_ACCOUNT_TYPE_NAME} string not found",
+        )
+
+    match = matches[0]
+    current = match.group(2)
+    if current == PASSPORT_ACCOUNT_TYPE_PATCHED:
+        return PatchReport(
+            target="passport-account-type",
+            status="already",
+            path=rel_path,
+            detail=f"{PASSPORT_ACCOUNT_TYPE_NAME} = {PASSPORT_ACCOUNT_TYPE_PATCHED}",
+        )
+    if current != PASSPORT_ACCOUNT_TYPE_ORIGINAL:
+        return PatchReport(
+            target="passport-account-type",
+            status="missing",
+            path=rel_path,
+            detail=f"unexpected {PASSPORT_ACCOUNT_TYPE_NAME} value {current!r}",
+        )
+
+    new_text = text[: match.start(2)] + PASSPORT_ACCOUNT_TYPE_PATCHED + text[match.end(2) :]
+    if not dry_run:
+        path.write_bytes(new_text.encode("utf-8"))
+    return PatchReport(
+        target="passport-account-type",
+        status="patched",
+        path=rel_path,
+        detail=f"{PASSPORT_ACCOUNT_TYPE_NAME}: {PASSPORT_ACCOUNT_TYPE_ORIGINAL} -> {PASSPORT_ACCOUNT_TYPE_PATCHED}",
+    )
 
 
 def _blocked_url(url: str) -> str | None:
@@ -954,6 +1076,49 @@ def apply_signature_patches(
                 rel(path),
                 "no signature-mismatch guard branch found",
             )
+
+    # 6. Listening promo: remote-config parser returns null (disables promo audio/toast).
+    if len(index.listening_promo) > 1:
+        note_problem(
+            "listening-promo",
+            "ambiguous",
+            "",
+            "multiple classes contain ListeningPromo config keys: "
+            + ", ".join(rel(path) for path in index.listening_promo),
+        )
+    elif not index.listening_promo:
+        note_problem(
+            "listening-promo",
+            "missing",
+            "",
+            "no smali class contains ListeningPromo config keys "
+            + "/".join(LISTENING_PROMO_KEYS),
+        )
+    else:
+        path = index.listening_promo[0]
+        old_text = _read_smali(path)
+        new_text, hits = patch_listening_promo_text(old_text)
+        save(path, old_text, new_text)
+        if hits:
+            for method_name, status in hits:
+                reports.append(
+                    PatchReport(
+                        target="listening-promo",
+                        status=status,
+                        path=rel(path),
+                        detail=f"{method_name}() -> null",
+                    )
+                )
+        else:
+            note_problem(
+                "listening-promo",
+                "missing",
+                rel(path),
+                "no static no-arg Lj5l method with promo config keys found",
+            )
+
+    # 7. Passport account type: com.yandex.passport -> com.yandex.passport.sso.
+    reports.append(patch_passport_account_type(src_dir, dry_run=dry_run))
 
     problems = [report for report in reports if report.status in ("missing", "ambiguous")]
     if strict_targets and problems:
